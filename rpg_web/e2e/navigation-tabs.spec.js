@@ -75,8 +75,9 @@ test('seleciona personagem e navega pelas áreas organizadas da ficha', async ({
   const magicArrow = page.locator('.spellList article').filter({ has: page.getByText('Flecha Mágica', { exact: true }) });
   await expect(magicArrow).toContainText('2d4');
   await page.getByLabel('Resultado dos 2d4').fill('7');
+  await expect(page.locator('.spellList article').filter({ hasText: 'Infusão: Impacto' })).toContainText('2 PM (1 da flecha + 1 da infusão)');
   await page.locator('.spellList article').filter({ hasText: 'Infusão: Impacto' }).getByRole('button', { name: 'Usar com sucesso' }).click();
-  await expect(page.locator('.spellResources .metric').filter({ hasText: 'Mana' })).toContainText('18/35');
+  await expect(page.locator('.spellResources .metric').filter({ hasText: 'Mana' })).toContainText('17/35');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('grimorio-mobile.png'), fullPage: true });
@@ -146,7 +147,7 @@ test('seleciona personagem e navega pelas áreas organizadas da ficha', async ({
   await page.getByRole('button', { name: 'Resumo' }).click();
   await expect(page.locator('.metric').filter({ hasText: 'Defesa' }).getByText('7', { exact: true })).toBeVisible();
   await expect(page.locator('.metric').filter({ hasText: 'CA' }).getByText('17', { exact: true })).toBeVisible();
-  await expect(page.getByText('Soma bruta: 4,2 → floor = 4')).toBeVisible();
+  await expect(page.getByText('Soma bruta: 4,2 → arredondada para baixo: 4')).toBeVisible();
   await expect(page.getByText('CA: 10 + 7 + 0 = 17')).toBeVisible();
 
   await page.getByRole('button', { name: 'Mestre' }).click();

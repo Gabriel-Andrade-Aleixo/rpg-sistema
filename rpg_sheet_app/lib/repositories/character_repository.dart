@@ -113,11 +113,20 @@ class CharacterRepository {
     return null;
   }
 
-  Future<Character> saveCharacter(Character character) async {
+  Future<Character> saveCharacter(
+    Character character, {
+    String? duplicateOf,
+  }) async {
+    if (duplicateOf != null && _pendingCharacters.containsKey(duplicateOf)) {
+      throw StateError('Sincronize as alterações antes de duplicar a ficha.');
+    }
     _saveTimers.remove(character.id)?.cancel();
     _pendingCharacters.remove(character.id);
     if (usingBackend) {
-      final persisted = await _backendApiService.saveCharacter(character);
+      final persisted = await _backendApiService.saveCharacter(
+        character,
+        duplicateOf: duplicateOf,
+      );
       _savedCharacters[persisted.id] = persisted;
       await _localCacheService.saveCharacter(persisted);
       return persisted;

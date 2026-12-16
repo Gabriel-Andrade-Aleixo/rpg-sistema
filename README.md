@@ -6,7 +6,9 @@
 
 O Runalith RPG é uma plataforma completa para criação e gerenciamento de personagens. O projeto reúne um aplicativo Flutter, uma aplicação web em Next.js e uma API Node.js conectada ao PostgreSQL do Supabase.
 
-As regras oficiais de classes, raças, atributos, perícias, progressão e combate têm como fonte o arquivo [`RPG SISTEMA V0.4.docx`](RPG%20SISTEMA%20V0.4.docx). O catálogo estruturado no banco distribui as mesmas regras para web e mobile.
+As regras oficiais de classes, raças, atributos, perícias, progressão e combate têm como fonte o arquivo [`RPG SISTEMA V0.5.2 Beta (N oficial).docx`](RPG%20SISTEMA%20V0.5.2%20Beta%20%28N%20oficial%29.docx). A API aplica o catálogo da beta às classes anteriores sem reescrever fichas. O histórico de vida é preservado, inclusive para quem já jogava com vida híbrida. Os pontos normais de classe são acumulados por atributo antes do arredondamento (+1 até 5, +0,5 até 10 e +0,2 acima de 10). Equipamentos são aplicados depois.
+
+Em `rpg_backend`, rode `npm run extract:document` para regenerar o texto de referência e `npm run audit:rules -- --offline` para conferir as fórmulas do catálogo local. Nenhum dos dois comandos grava no banco. Para atualizar o catálogo persistido, execute as sincronizações na ordem abaixo; os comandos `sync:*` usam o banco configurado.
 
 ## Recursos
 
@@ -33,7 +35,7 @@ As regras oficiais de classes, raças, atributos, perícias, progressão e comba
 | [`rpg_web`](rpg_web) | Next.js, React e Three.js | Aplicação web e Dice Roller 3D |
 | [`rpg_sheet_app`](rpg_sheet_app) | Flutter e Dart | Aplicativo mobile com cache local |
 | [`supabase`](supabase) | SQL | Migrações versionadas, RLS e estrutura do banco |
-| [`RPG SISTEMA V0.4.docx`](RPG%20SISTEMA%20V0.4.docx) | Documento | Fonte oficial das regras do sistema |
+| [`RPG SISTEMA V0.5.2 Beta (N oficial).docx`](RPG%20SISTEMA%20V0.5.2%20Beta%20%28N%20oficial%29.docx) | Documento | Fonte oficial das regras do sistema |
 
 O web e o mobile acessam somente a API. A URL e as credenciais do PostgreSQL nunca devem ser incluídas nos clientes.
 

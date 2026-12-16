@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Copy, Crown, Dices, LogOut, MoreHorizontal, Moon, Pencil, Plus, Shield, Sun, Trash2, UserRound } from 'lucide-react';
+import { ArrowLeft, BookOpen, Copy, Crown, Dices, LogOut, MoreHorizontal, Moon, Pencil, Plus, Shield, Sun, Trash2, UserRound } from 'lucide-react';
 import { clearSession, createCatalogItem, createCatalogSpell, createGenericCatalogEntry, deleteCatalogEntry, deleteCharacter, deleteGenericCatalogEntry, listAdminCharacters, listAdminUsers, listCharacters, loadCatalog, loadStoredSession, login, logout, register, resetAdminUserPassword, saveCharacter, transferCharacterOwner, updateCatalogEntry, updateGenericCatalogEntry, uploadMedia } from '../lib/api';
 import { emptyCharacter } from '../lib/rpgData';
 import { findEntry, migrateCharacter } from '../lib/catalogEngine';
@@ -154,7 +154,7 @@ export default function Home() {
 
   function beginCreate() {
     if (!session?.token) { setError('Faça login para criar uma ficha.'); return; }
-    if (!catalog.entries.length) { setError('O catálogo oficial está indisponível. Sincronize o Supabase antes de criar uma ficha.'); return; }
+    if (!catalog.entries.length) { setError('O catálogo está indisponível. Atualize os dados antes de criar uma ficha.'); return; }
     if (view === 'wizard' && wizardDirty && !window.confirm('Descartar o rascunho atual e criar outro personagem?')) return;
     setDraft(emptyCharacter());
     setWizardDirty(false);
@@ -168,11 +168,11 @@ export default function Home() {
     setView('wizard');
   }
 
-  async function persistDraft(character) {
+  async function persistDraft(character, duplicateOf) {
     setSaving(true);
     setError('');
     try {
-      const persisted = await saveCharacter(character);
+      const persisted = await saveCharacter(character, { duplicateOf });
       const migrated = migrateCharacter(persisted, catalog);
       savedCharacters.current.set(persisted.id, structuredClone(migrated));
       setCharacters((current) => [...current.filter((item) => item.id !== persisted.id), migrated]);
@@ -327,8 +327,11 @@ export default function Home() {
   }
 
   async function duplicateCharacter(character) {
-    const copy = { ...structuredClone(character), id: `char_${Date.now()}`, name: `${character.name} (cópia)`, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-    await persistDraft(copy);
+    if (pendingCharacters.current.has(character.id)) {
+      setError('Sincronize as alterações da ficha antes de duplicar.');
+      return;
+    }
+    await persistDraft({ id: `char_${Date.now()}` }, character.id);
   }
 
   async function saveMasterEntry(kind, entry, id = '') {
@@ -406,7 +409,7 @@ export default function Home() {
         <div className="characterList">{characters.map((character) => {
           const race = findEntry(catalog, character.raceId), characterClass = findEntry(catalog, character.classId);
           return <article className={`characterCard ${selectedId === character.id && view === 'sheet' ? 'active' : ''}`} key={character.id}>
-            <button className="characterMain" onClick={() => { setSelectedId(character.id); setView('sheet'); }}><RpgImage src={character.imageUrl} alt={character.name} className="sidebarAvatar" fallback="◇" /><span><strong>{character.name || 'Sem nome'}{(character.visibility || 'public') === 'private' ? ' · privada' : ''}</strong><small>{race?.name || 'Raça indisponível'} · {characterClass?.name || 'Classe indisponível'} · Nível {character.level}</small><i><b style={{ width: `${character.maxHp ? Math.min(100, character.currentHp / character.maxHp * 100) : 0}%` }} /></i></span></button>
+            <button className="characterMain" onClick={() => { setSelectedId(character.id); setView('sheet'); }}><RpgImage src={character.imageUrl} alt={character.name} className="sidebarAvatar" fallback="◇" /><span><strong>{character.name || 'Sem nome'}{(character.visibility || 'public') === 'private' ? ' · privada' : ''}</strong><small>{race?.name || 'Raça indisponível'} · {characterClass?.name || 'Classe indisponível'} · Nível {character.level}</small><i><b style={{ width: `${character.maxHp ? Math.max(0, Math.min(100, character.currentHp / character.maxHp * 100)) : 0}%` }} /></i></span></button>
             <div className="cardActions"><button title="Editar" onClick={() => { setSelectedId(character.id); setDraft(structuredClone(character)); setView('wizard'); }}><Pencil aria-hidden="true" />Editar</button><button title="Duplicar" onClick={() => duplicateCharacter(character)}><Copy aria-hidden="true" />Duplicar</button><button title="Excluir" onClick={() => removeCharacter(character)}><Trash2 aria-hidden="true" />Excluir</button></div>
           </article>;
         })}</div>
@@ -417,7 +420,9 @@ export default function Home() {
       </aside>
 
       <section className="workspace">
-        <header className={`topbar ${view === 'sheet' && selected ? 'sheetTopbar' : ''}`}><div><span className="eyebrow">RUNALITH RPG</span><h2>{pageTitle}</h2>{characters.length > 0 && view === 'sheet' && <label className="mobileCharacterPicker"><span>Ficha ativa</span><select value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setDraft(null); setView('sheet'); }}><option value="">Selecionar personagem</option>{characters.map((character) => <option key={character.id} value={character.id}>{character.name || 'Sem nome'} · Nível {character.level}</option>)}</select></label>}</div><div className="topbarActions">{view === 'sheet' && selected && <button className="iconButton mobileNewCharacterButton" aria-label="Criar personagem" title="Criar personagem" onClick={beginCreate}><Plus aria-hidden="true" /></button>}<button className="iconButton themeButton" aria-label={theme === 'dark' ? 'Ativar tema claro' : 'Ativar tema escuro'} title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}</button><button className="iconButton mobileMenuButton" aria-label="Conta e ações" aria-expanded={mobileMenuOpen} title="Conta e ações" onClick={() => setMobileMenuOpen((open) => !open)}><MoreHorizontal aria-hidden="true" /></button></div></header>
+        <header className={`topbar ${view === 'sheet' && selected ? 'sheetTopbar' : ''}`}><div>{view === 'sheet' && selected
+          ? <button className="backToSheets" onClick={() => setSelectedId('')}><ArrowLeft size={17} aria-hidden="true" />Minhas fichas</button>
+          : <><span className="eyebrow">RUNALITH RPG</span><h2>{pageTitle}</h2></>}{characters.length > 0 && view === 'sheet' && <label className="mobileCharacterPicker"><span>Ficha ativa</span><select value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setDraft(null); setView('sheet'); }}><option value="">Selecionar personagem</option>{characters.map((character) => <option key={character.id} value={character.id}>{character.name || 'Sem nome'} · Nível {character.level}</option>)}</select></label>}</div><div className="topbarActions">{view === 'sheet' && selected && <button className="iconButton mobileNewCharacterButton" aria-label="Criar personagem" title="Criar personagem" onClick={beginCreate}><Plus aria-hidden="true" /></button>}<button className="iconButton themeButton" aria-label={theme === 'dark' ? 'Ativar tema claro' : 'Ativar tema escuro'} title={theme === 'dark' ? 'Tema claro' : 'Tema escuro'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun aria-hidden="true" /> : <Moon aria-hidden="true" />}</button><button className="iconButton mobileMenuButton" aria-label="Conta e ações" aria-expanded={mobileMenuOpen} title="Conta e ações" onClick={() => setMobileMenuOpen((open) => !open)}><MoreHorizontal aria-hidden="true" /></button></div></header>
         {mobileMenuOpen && <section className="mobileAccountMenu" aria-label="Conta e ações"><div><strong>{session.user?.displayName || session.user?.email}</strong><span>{session.user?.role === 'admin' ? 'Mestre' : 'Jogador'}</span></div>{view === 'sheet' && selected && <><button onClick={() => { setMobileMenuOpen(false); duplicateCharacter(selected); }}><Copy aria-hidden="true" />Duplicar ficha</button><button className="dangerButton" onClick={() => { setMobileMenuOpen(false); removeCharacter(selected); }}><Trash2 aria-hidden="true" />Excluir ficha</button></>}<button onClick={handleLogout}><LogOut aria-hidden="true" />Sair da conta</button></section>}
 
         {view === 'sheet' && !selected && <button className="mobileCreateButton" aria-label="Criar personagem" title="Criar personagem" onClick={beginCreate} disabled={!catalog.entries.length}><Plus aria-hidden="true" /></button>}

@@ -177,7 +177,9 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
         onStepCancel: _step == 0 ? null : () => setState(() => _step--),
         controlsBuilder: (context, details) => Padding(
           padding: const EdgeInsets.only(top: 16),
-          child: Row(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
               FilledButton(
                 onPressed: details.onStepContinue,
@@ -267,17 +269,18 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
       ),
       const SizedBox(height: 12),
       DropdownButtonFormField<String>(
+        isExpanded: true,
         initialValue: _character.visibility,
-        decoration: const InputDecoration(labelText: 'Privacidade'),
+        decoration: InputDecoration(
+          labelText: 'Privacidade',
+          helperText: _character.isPrivate
+              ? 'Somente você vê a ficha.'
+              : 'Outros jogadores veem apenas o resumo.',
+          helperMaxLines: 4,
+        ),
         items: const [
-          DropdownMenuItem(
-            value: 'public',
-            child: Text('Pública: outros veem somente o resumo'),
-          ),
-          DropdownMenuItem(
-            value: 'private',
-            child: Text('Privada: somente você vê'),
-          ),
+          DropdownMenuItem(value: 'public', child: Text('Pública')),
+          DropdownMenuItem(value: 'private', child: Text('Privada')),
         ],
         onChanged: (value) => _update(
           (character) => character.copyWith(
@@ -323,6 +326,7 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: races.any((item) => item.id == _character.raceId)
               ? _character.raceId
               : null,
@@ -353,6 +357,7 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
           const SizedBox(height: 12),
           if (race.variants.isNotEmpty) ...[
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: race.selectedVariant?.id,
               decoration: const InputDecoration(labelText: 'Variante racial'),
               items: [
@@ -402,6 +407,7 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
           .toList();
       fields.addAll([
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: allowed.contains(_character.raceAttributeChoice)
               ? _character.raceAttributeChoice
               : null,
@@ -478,6 +484,7 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: classes.any((item) => item.id == _character.classId)
               ? _character.classId
               : null,
@@ -486,14 +493,21 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
             for (final item in classes)
               DropdownMenuItem(value: item.id, child: Text(item.name)),
           ],
-          onChanged: (value) => _update(
-            (character) => character.copyWith(
-              classId: value ?? '',
-              maxHp: 0,
-              currentHp: 0,
-              levelHistory: [],
-            ),
-          ),
+          onChanged: (value) {
+            if (value == null || value == _character.classId) return;
+            _initialHealthRoll.clear();
+            _update(
+              (character) => widget.existingCharacter != null
+                  ? character.copyWith(classId: value)
+                  : character.copyWith(
+                      classId: value,
+                      hpProgressionMode: HpProgressionMode.fixed,
+                      maxHp: 0,
+                      currentHp: 0,
+                      levelHistory: [],
+                    ),
+            );
+          },
         ),
         if (_characterClass case final item?) ...[
           const SizedBox(height: 12),
@@ -538,7 +552,7 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.trending_up),
               title: Text(
-                'Níveis ${progression.from}-${progression.to}: ${progression.perLevel.entries.map((entry) => '+${entry.value} ${entry.key}').join(', ')} por nível',
+                'Níveis ${progression.from}-${progression.to}: ${progression.perLevel.entries.map((entry) => '${entry.value} pt em ${AttributeId.values.byName(entry.key).label}').join(', ')} por nível',
               ),
             ),
         ],
@@ -589,6 +603,9 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
           StatBreakdownCard(
             label: '${attribute.label} final',
             base: _character.attributes[attribute] ?? 0,
+            rawTotal: _attributeCalculator
+                .calculate(_character, attribute, _character.modifiers)
+                .rawTotal,
             total: _attributeCalculator
                 .calculate(_character, attribute, _character.modifiers)
                 .total,
@@ -658,6 +675,26 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
   }
 
   Widget _healthStep() {
+    final recorded = widget.existingCharacter?.levelHistory
+        .where((entry) => entry.level == 1)
+        .firstOrNull;
+    if (recorded != null) {
+      final method = switch (_character.hpProgressionMode) {
+        HpProgressionMode.fixed => 'Fixo',
+        HpProgressionMode.roll => 'Rolagem',
+        HpProgressionMode.hybrid => 'Híbrido',
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Vida registrada no nível 1: ${recorded.hpAdded} HP'),
+          Text('Método: $method'),
+          if (recorded.rollResult != null)
+            Text('${recorded.die}: ${recorded.rollResult}'),
+          Text('Vida atual: ${_character.currentHp}/${_character.maxHp}'),
+        ],
+      );
+    }
     final item = _characterClass;
     if (item == null) {
       return _missing('Selecione uma classe antes de definir a vida.');
@@ -675,7 +712,7 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
         ),
         const SizedBox(height: 12),
         const Text(
-          'A vida do nível 1 já inclui o ganho do método escolhido. Rolagem e híbrido exigem o resultado bruto do dado agora e a cada novo nível.',
+          'A vida do nível 1 já inclui o ganho do método escolhido. Para métodos com dado, informe o resultado bruto em cada nível.',
         ),
         const SizedBox(height: 12),
         SegmentedButton<HpProgressionMode>(
@@ -692,12 +729,15 @@ class _CharacterFormScreenState extends State<CharacterFormScreen> {
               icon: const Icon(Icons.casino_outlined),
               enabled: item.hpRollFormula != null,
             ),
-            ButtonSegment(
-              value: HpProgressionMode.hybrid,
-              label: Text('Híbrido d${item.hybridDie ?? '?'}'),
-              icon: const Icon(Icons.join_inner),
-              enabled: item.hpHybridFormula != null,
-            ),
+            if (item.mechanics['legacyHybridOnly'] != true ||
+                (_character.levelHistory.isNotEmpty &&
+                    _character.hpProgressionMode == HpProgressionMode.hybrid))
+              ButtonSegment(
+                value: HpProgressionMode.hybrid,
+                label: Text('Híbrido d${item.hybridDie ?? '?'}'),
+                icon: const Icon(Icons.join_inner),
+                enabled: item.hpHybridFormula != null,
+              ),
           ],
           selected: {_character.hpProgressionMode},
           onSelectionChanged: item.hpInitialFormula == null

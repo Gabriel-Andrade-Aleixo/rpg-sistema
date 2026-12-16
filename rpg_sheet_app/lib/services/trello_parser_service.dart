@@ -150,6 +150,7 @@ class TrelloParserService {
               id: item['id']?.toString() ?? '',
               name: item['name']?.toString() ?? '',
               maximum: _metadataFormula(item['maximum']),
+              initial: (item['initial'] as num?)?.toInt(),
             );
           })
           .toList();
@@ -385,7 +386,7 @@ class TrelloParserService {
     for (var index = 0; index < lines.length; index++) {
       final line = lines[index];
       final match = RegExp(
-        r'(?:n[ií]vel|lvl)\s*(\d+)\s*[-:–]?\s*(.*)',
+        r'^[#*\s]*(?:n[ií]vel|lvl)\s*(\d+)\s*[-:–—]\s*(.*)',
         caseSensitive: false,
       ).firstMatch(line);
       if (match == null) continue;

@@ -24,6 +24,7 @@ class StatBreakdownCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Card(
       child: ExpansionTile(
+        key: PageStorageKey('attribute_$label'),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

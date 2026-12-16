@@ -3,13 +3,14 @@ import { emptyCharacter } from '../lib/rpgData.js';
 
 const rules = (metadata) => `<!-- RPG_RULES_JSON_START -->\n${JSON.stringify(metadata)}\n<!-- RPG_RULES_JSON_END -->`;
 
-test('Elfo Espadachim exibe 5,5 antes de arredondar e rola Destreza +5', async ({ page }, testInfo) => {
+for (const [level, dex, choice, gain] of [[1, 4, '0,5', '1'], [3, 2, '1', '2,5']]) {
+test(`Elfo Espadachim Nv. ${level} exibe 5,5 antes de arredondar e rola Destreza +5`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const character = {
     ...emptyCharacter(), id: 'char_elf_rounding', name: 'Torvin',
-    raceId: 'race_elf', classId: 'class_swordsman', level: 1,
+    raceId: 'race_elf', classId: 'class_swordsman', level,
     raceAttributeChoice: 'dexterity', raceConnection: 'Juramento antigo',
-    attributes: { strength: 2, dexterity: 4, constitution: 2, intelligence: 2, charisma: 0, faith: 0 },
+    attributes: { strength: 2, dexterity: dex, constitution: 2, intelligence: 2, charisma: 4 - dex, faith: 0 },
     maxHp: 31, currentHp: 31, maxMana: 8, currentMana: 8,
   };
   const catalog = { categories: ['Racas', 'Classes'], entries: [
@@ -30,9 +31,11 @@ test('Elfo Espadachim exibe 5,5 antes de arredondar e rola Destreza +5', async (
   await expect(dexterity.locator('summary strong')).toHaveText('5');
   await dexterity.locator('summary').click();
   await expect(dexterity).toContainText('Antes de arredondar 5,5');
-  await expect(dexterity).toContainText('Elfo · Versatilidade +0,5');
+  await expect(dexterity).toContainText(`Elfo · Versatilidade +${choice}`);
+  await expect(dexterity).toContainText(`Espadachim · ${level} pt +${gain}`);
   await page.screenshot({ path: testInfo.outputPath('elf-attribute-mobile.png'), fullPage: true });
   await dexterity.getByRole('button', { name: 'Rolar Destreza' }).click();
   await expect(page.locator('.rollResultBlock')).toContainText('Destreza final: +5', { timeout: 15000 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
+}

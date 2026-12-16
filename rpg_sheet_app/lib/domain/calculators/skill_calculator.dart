@@ -3,6 +3,7 @@ import '../../models/character.dart';
 import '../../models/official_rule_models.dart';
 import '../../models/rpg_rule_models.dart';
 import 'attribute_calculator.dart';
+import 'official_formula_calculator.dart';
 
 class SkillCalculator {
   const SkillCalculator();
@@ -37,7 +38,7 @@ class SkillCalculator {
         )
         .fold<int>(0, (sum, item) => sum + item.value.round());
     final calculated =
-        weighted.floor() +
+        OfficialFormulaCalculator.floorWeighted(weighted) +
         catalogBonus +
         (character.skillBonuses[skill.entry.id] ?? 0);
     final minimum = character.modifiers

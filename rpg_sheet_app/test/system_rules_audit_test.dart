@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rpg_sheet_app/domain/calculators/attribute_calculator.dart';
 import 'package:rpg_sheet_app/domain/calculators/combat_calculator.dart';
 import 'package:rpg_sheet_app/domain/calculators/official_formula_calculator.dart';
 import 'package:rpg_sheet_app/domain/calculators/skill_calculator.dart';
@@ -51,7 +52,7 @@ void main() {
         },
       ),
       'progression': [
-        progression(1, 3, {'strength': 1}),
+        progression(1, 3, {'constitution': 1}),
         progression(4, 10, {'strength': 1, 'constitution': 1}),
       ],
       'expected': {
@@ -60,7 +61,7 @@ void main() {
         'fixedHp': 12,
         'rollBonus': 4,
         'hybridBonus': 10,
-        'level10': {'strength': 10, 'constitution': 7},
+        'level10': {'constitution': 10, 'strength': 7},
       },
     },
     {
@@ -75,7 +76,7 @@ void main() {
         formula(10, {'constitution': 3}),
         formula(7, {'constitution': 1}),
         {
-          'die': 8,
+          'die': 10,
           ...formula(0, {'constitution': 1}),
         },
         {
@@ -102,12 +103,12 @@ void main() {
       'id': 'spectral_archer',
       'defense': formula(0, {
         'constitution': .4,
-        'dexterity': .3,
-        'intelligence': .3,
+        'dexterity': .2,
+        'intelligence': .4,
       }),
       'hp': hp(
         formula(10, {'constitution': 2, 'dexterity': 2}),
-        formula(5, {'constitution': 1}),
+        formula(6, {'constitution': 1}),
         {
           'die': 8,
           ...formula(0, {'constitution': 1}),
@@ -125,7 +126,7 @@ void main() {
       'expected': {
         'defense': 4,
         'initialHp': 24,
-        'fixedHp': 9,
+        'fixedHp': 10,
         'rollBonus': 4,
         'hybridBonus': 8,
         'mana': 26,
@@ -142,7 +143,7 @@ void main() {
       }),
       'hp': hp(
         formula(10, {'constitution': 3, 'charisma': 2}),
-        formula(5, {'constitution': 1}),
+        formula(6, {'constitution': 1}),
         {
           'die': 8,
           ...formula(0, {'constitution': 1}),
@@ -152,7 +153,7 @@ void main() {
           ...formula(4, {'constitution': 1}),
         },
       ),
-      'mana': formula(7, {'intelligence': 1, 'charisma': 3}),
+      'mana': formula(7, {'intelligence': 1, 'charisma': 2}),
       'progression': [
         progression(1, 3, {'charisma': 1}),
         progression(4, 10, {'charisma': 1, 'intelligence': 1}),
@@ -160,10 +161,10 @@ void main() {
       'expected': {
         'defense': 4,
         'initialHp': 34,
-        'fixedHp': 9,
+        'fixedHp': 10,
         'rollBonus': 4,
         'hybridBonus': 8,
-        'mana': 30,
+        'mana': 24,
         'level10': {'charisma': 10, 'intelligence': 7},
       },
     },
@@ -416,6 +417,34 @@ void main() {
     },
   );
 
+  test('Defesa não perde uma unidade por imprecisão de ponto flutuante', () {
+    for (final rule in rules) {
+      final formula = parser.parseClass(entryFor(rule)).defenseFormula!;
+      final terms = formula.terms.entries.toList();
+      final count = terms.fold<int>(1, (n, _) => n * 21);
+      for (var i = 0; i < count; i++) {
+        final attributes = <AttributeId, int>{};
+        var index = i;
+        var hundredths = (formula.base * 100).round();
+        for (final term in terms) {
+          final value = index % 21;
+          index ~/= 21;
+          attributes[AttributeId.values.byName(term.key)] = value;
+          hundredths += (term.value * 100).round() * value;
+        }
+        final actual = combat.defense(
+          character.copyWith(attributes: attributes),
+          formula,
+        );
+        if (actual != hundredths ~/ 100) {
+          fail(
+            '${rule['name']}: $attributes resultou em $actual para $hundredths centésimos.',
+          );
+        }
+      }
+    }
+  });
+
   test('as onze classes seguem as fórmulas oficiais do documento', () {
     for (final rule in rules) {
       final parsed = parser.parseClass(entryFor(rule));
@@ -466,6 +495,79 @@ void main() {
     }
   });
 
+  test(
+    'a fração do nível 3 é preservada até o próximo nível sem duplicar pontos',
+    () {
+      final race = CatalogEntry(
+        id: 'race',
+        name: 'Neutra',
+        category: 'Racas',
+        description: '',
+      );
+      final archer = entryFor(
+        rules.singleWhere((item) => item['id'] == 'spectral_archer'),
+      );
+      final catalog = OfficialCatalog(entries: [race, archer]);
+      final service = CharacterRecalculationService();
+      var sheet = character.copyWith(classId: archer.id);
+      for (final (level, base, raw) in [
+        (2, 3, 5.0),
+        (3, 3, 5.5),
+        (3, 3, 5.5),
+        (4, 3, 6.0),
+        (5, 10, 11.0),
+      ]) {
+        sheet = service.recalculate(
+          sheet.copyWith(
+            level: level,
+            attributes: {AttributeId.dexterity: base},
+          ),
+          catalog,
+        );
+        final value = const AttributeCalculator().calculate(
+          sheet,
+          AttributeId.dexterity,
+          sheet.modifiers,
+        );
+        expect(value.rawTotal, raw);
+        expect(value.total, raw.floor());
+        expect(sheet.attributes[AttributeId.dexterity], base);
+      }
+    },
+  );
+
+  test('Fúria soma força direta sem alterar os pontos normais de classe', () {
+    final race = CatalogEntry(
+      id: 'race',
+      name: 'Neutra',
+      category: 'Racas',
+      description: '',
+    );
+    final barbarian = entryFor(rules.first);
+    final catalog = OfficialCatalog(entries: [race, barbarian]);
+    final service = CharacterRecalculationService();
+    final sheet = service.recalculate(
+      character.copyWith(
+        classId: barbarian.id,
+        level: 4,
+        attributes: {AttributeId.strength: 5},
+        currentHp: 60,
+        maxHp: 100,
+        combatContext: {'inCombat': true},
+        resources: {'rage': 1},
+      ),
+      catalog,
+    );
+    double strength(Character c) => const AttributeCalculator()
+        .calculate(c, AttributeId.strength, c.modifiers)
+        .rawTotal;
+    expect(strength(sheet), 7.5);
+    expect(
+      strength(service.recalculate(sheet.copyWith(currentHp: 0), catalog)),
+      5.5,
+    );
+  });
+
   test('progressão automática acumula os bônus corretos até o nível 10', () {
     final race = CatalogEntry(
       id: 'race',
@@ -501,8 +603,8 @@ void main() {
                     modifier.targetType == 'attribute' &&
                     modifier.targetId == attribute.name,
               )
-              .fold<int>(0, (sum, modifier) => sum + modifier.value.round()),
-          item.value,
+              .fold<num>(0, (sum, modifier) => sum + modifier.value),
+          item.value == 10 ? 7.5 : 6,
           reason: '${rule['name']}: ${item.key}',
         );
       }

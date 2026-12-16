@@ -99,13 +99,21 @@ export function advanceTechniqueTurn(character) {
 }
 
 export function setTechniqueCombatState(character, active) {
+  const resources = { ...character.resources };
+  if ('compassoMax' in resources) resources.compassoCurrent = active && character.level >= 9 ? 1 : 0;
+  if (!active && 'focoMax' in resources) {
+    resources.focoCurrent = resources.focoMax;
+    resources.cadenciaCurrent = 0;
+    resources.infusionsThisTurn = resources.precisionUsed = resources.spectralAttacks = resources.spectralInfusionUsedThisTurn = 0;
+  }
+  if (!active) delete resources.rage;
   return {
     ...character,
     combatContext: { ...(character.combatContext || {}), inCombat: active },
     resources: active || !Object.keys(character.resources || {}).some((key) => key.startsWith('swordsman'))
-      ? character.resources
+      ? resources
       : {
-          ...character.resources,
+          ...resources,
           swordsmanThreats: 0,
           swordsmanConcentration: 0,
           swordsmanDodgeUsed: 0,

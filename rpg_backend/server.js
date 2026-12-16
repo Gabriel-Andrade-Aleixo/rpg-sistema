@@ -31,12 +31,14 @@ import {
   replaceMetadataBlock,
 } from './lib/catalogStore.js';
 import { validateAndNormalizeCharacter } from './lib/characterRules.js';
+import { withSystemRules } from './lib/systemCatalog.js';
 import { clearRateLimit, enforceRateLimit, requestIp } from './lib/rateLimit.js';
 import { createMediaAsset, deleteMediaAsset, getMediaAsset } from './lib/mediaStore.js';
 
 loadDotEnv();
 
 const PORT = Number(process.env.PORT || 8787);
+
 let catalogCache = null;
 let catalogCachedAt = 0;
 
@@ -263,6 +265,7 @@ export async function requestHandler(req, res) {
       const character = await saveCharacter(body.character, user, {
         baseRevision: body.baseRevision,
         changedFields: body.changedFields,
+        duplicateOf: body.duplicateOf,
       });
       return sendJson(res, 200, { ok: true, character });
     }
@@ -405,7 +408,7 @@ async function loadCatalog(forceRefresh = false) {
   if (!forceRefresh && catalogCache && Date.now() - catalogCachedAt < maxAgeMs) {
     return catalogCache;
   }
-  catalogCache = await loadCatalogFromDatabase();
+  catalogCache = withSystemRules(await loadCatalogFromDatabase());
   catalogCachedAt = Date.now();
   return catalogCache;
 }
@@ -638,14 +641,15 @@ async function saveCharacter(character, user, options = {}) {
     user.id,
     {
       baseRevision,
-      prepare: (merged, { current }) => validateAndNormalizeCharacter(prepareCharacterForStorage({
+      duplicateOf: options.duplicateOf,
+      prepare: (merged, { current, source }) => validateAndNormalizeCharacter(prepareCharacterForStorage({
         ...merged,
         id: character.id,
         ownerUserId: user.id,
         visibility: normalizeVisibility(merged.visibility || merged.isPrivate),
         isPrivate: normalizeVisibility(merged.visibility || merged.isPrivate) === 'private',
         updatedAt: new Date().toISOString(),
-      }), catalog, { previous: current }),
+      }), catalog, { previous: source || current }),
     },
   );
 }

@@ -26,11 +26,12 @@ class CombatCalculator {
     final constitution = calculator
         .calculate(character, AttributeId.constitution, character.modifiers)
         .total;
-    return (dexterity * .7 + constitution * .3).floor() + equipmentBonus;
+    return (dexterity * 70 + constitution * 30) ~/ 100 + equipmentBonus;
   }
 
   int armorClass(Character character, [OfficialFormula? formula]) =>
       10 +
       defense(character, formula) +
-      value('armorClass', character.modifiers);
+      value('armorClass', character.modifiers) +
+      value('armorclass', character.modifiers);
 }

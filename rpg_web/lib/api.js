@@ -210,11 +210,12 @@ export async function uploadMedia(file, alt = '') {
   return data.asset;
 }
 
-export async function saveCharacter(character, { baseRevision, changedFields } = {}) {
+export async function saveCharacter(character, { baseRevision, changedFields, duplicateOf } = {}) {
   const data = await request('/characters', {
     method: 'POST',
     body: JSON.stringify({
       character: { ...character, updatedAt: new Date().toISOString() },
+      duplicateOf,
       ...(Number.isInteger(baseRevision) ? { baseRevision } : {}),
       ...(changedFields?.length ? { changedFields } : {}),
     }),

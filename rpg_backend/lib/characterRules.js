@@ -5,6 +5,8 @@ const attributeIds = ['strength', 'dexterity', 'constitution', 'intelligence', '
 const resourceLimits = {
   humanity: [0, 100], divinity: [0, 100], corruption: [0, 100],
   deathSuccesses: [0, 3], deathFailures: [0, 3], dead: [0, 1], luck: [0, 3],
+  recoveryFailures: [0, 1000000], allyFailures: [0, 1000000],
+  recoveryReady: [0, 1], unconscious: [0, 1],
 };
 
 export function validateAndNormalizeCharacter(raw, catalog, { previous } = {}) {
@@ -67,15 +69,28 @@ export function validateAndNormalizeCharacter(raw, catalog, { previous } = {}) {
   if (recordedHp > 0 && character.maxHp !== recordedHp) {
     character.maxHp = recordedHp;
   }
-  character.currentHp = boundedInteger(character.currentHp, 0, character.maxHp, 'Vida atual', errors);
+  const manifestation = character.resources?.humanity === 0;
+  character.currentHp = boundedInteger(character.currentHp, manifestation ? -character.maxHp : 0, character.maxHp, 'Vida atual', errors);
+  if (previous?.resources?.humanity === 0 && manifestation && character.currentHp > previous.currentHp) {
+    errors.push('A Manifestação Divina Total bloqueia a recuperação de vida.');
+  }
 
+  const raging = classRules.id === 'barbarian' && character.combatContext?.inCombat === true
+    && character.resources?.rage === 1 && character.currentHp > 0 && !character.resources?.dead;
+  const rageBonus = raging ? Math.floor(5 * (character.maxHp - character.currentHp) / character.maxHp) : 0;
+  attributeBonuses.strength = Math.min(20 - character.attributes.strength, attributeBonuses.strength + rageBonus);
   const manaFormula = classRules.mana || { base: 5, terms: { intelligence: 1, constitution: .5 } };
   const maximumMana = evaluateFormula(manaFormula, character.attributes, attributeBonuses) + Math.max(0, character.level - 1);
   character.maxMana = maximumMana;
+  if (previous && previous.currentMana === character.currentMana && previous.maxMana !== maximumMana) {
+    character.currentMana = previous.currentMana === previous.maxMana ? maximumMana : Math.min(character.currentMana, maximumMana);
+  }
   character.currentMana = boundedInteger(character.currentMana, 0, character.maxMana, 'Mana atual', errors);
 
   character.combatContext = normalizeCombatContext(character.combatContext);
-  character.resources = normalizeResources(character.resources, classRules, character.attributes, attributeBonuses, errors);
+  character.resources = normalizeResources(character.resources, classRules, character.attributes, attributeBonuses, errors, previous?.resources);
+  if (manifestation && character.currentHp <= -character.maxHp) character.resources.dead = 1;
+  if (classRules.id === 'barbarian') character.resources.rage = Number(raging);
   character.techniques = validateCombatTechniques(character.techniques, classRules, character.combatContext, errors);
   character.currency = normalizeCurrency(character.currency, errors);
   character.classXp = boundedInteger(character.classXp, 0, 1000000, 'XP de Classe', errors);
@@ -104,6 +119,8 @@ export function validateAndNormalizeCharacter(raw, catalog, { previous } = {}) {
     catalogById,
     attributeBonuses,
   );
+  if (raging) character.derivedStats.physicalDamageBonus = rageBonus;
+  if (character.resources.humanity === 1) character.derivedStats.divineArmorClass = character.derivedStats.armorClass + 6;
   return character;
 }
 
@@ -137,24 +154,20 @@ function collectAttributeBonuses(character, race, variant, characterClass, catal
   const result = Object.fromEntries(attributeIds.map((id) => [id, 0]));
   addAttributes(result, race.attributeBonuses);
   addAttributes(result, variant?.attributeBonuses);
+  const points = Object.fromEntries(attributeIds.map((id) => [id, 0]));
   if (character.raceAttributeChoice && race.attributeChoice) {
-    const id = character.raceAttributeChoice;
-    const firstLevelClassBonus = (characterClass.attributeProgression || []).reduce(
-      (sum, range) => sum + (Number(range.from || 1) <= 1 && Number(range.to || 0) >= 1 ? Number(range.perLevel?.[id] || 0) : 0),
-      0,
-    );
-    result[id] += attributePointBonus(
-      Number(character.attributes?.[id] || 0) + result[id] + firstLevelClassBonus,
-      Number(race.attributeChoice.amount || 0),
-    );
+    points[character.raceAttributeChoice] += Number(race.attributeChoice.amount || 0);
   }
-  addAttributes(result, character.permanentAttributeBonuses);
   for (const range of characterClass.attributeProgression || []) {
     const levels = Math.max(0, Math.min(character.level, Number(range.to || 0)) - Number(range.from || 1) + 1);
     for (const [id, value] of Object.entries(range.perLevel || {})) {
-      if (attributeIds.includes(id)) result[id] += Number(value || 0) * levels;
+      if (attributeIds.includes(id)) points[id] += Number(value || 0) * levels;
     }
   }
+  for (const id of attributeIds) {
+    result[id] += attributePointBonus(character.attributes[id] + result[id], points[id]);
+  }
+  addAttributes(result, character.permanentAttributeBonuses);
   for (const item of character.equipment || []) {
     for (const modifier of itemModifiers(item, catalogById)) {
       if (modifier.targetType === 'attribute' && attributeIds.includes(modifier.targetId)) {
@@ -172,11 +185,10 @@ function addAttributes(target, values) {
 }
 
 function attributePointBonus(start, points) {
-  let value = start;
-  for (let index = 0; index < Math.max(0, Math.trunc(points)); index += 1) {
-    value += value < 5 ? 1 : value < 10 ? .5 : .2;
-  }
-  return value - start;
+  // Count in tenths: five points above 10 must give exactly +1.
+  const first = Math.min(points, Math.max(0, 5 - start));
+  const second = Math.min(points - first, Math.max(0, 10 - start - first) * 2);
+  return (first * 10 + second * 5 + (points - first - second) * 2) / 10;
 }
 
 function validateInventory(values, catalogById, label, errors) {
@@ -324,6 +336,9 @@ function validateProgression(character, previous, classRules, attributeBonuses, 
   const selectedMethod = previousMethod || currentMethod || method;
   if (method !== selectedMethod) errors.push('O método de vida deve ser o escolhido na criação.');
   const hpRules = classRules.hp;
+  if (!previous && method === 'hybrid' && classRules.legacyHybridOnly) {
+    errors.push('Esta classe só aceita vida fixa ou rolagem em novas fichas.');
+  }
   const progression = hpRules?.perLevel?.[method];
   if (!hpRules?.initial || !progression) {
     errors.push('A classe não possui regras completas de vida para este método.');
@@ -374,13 +389,13 @@ function sameHealthRecord(left, right) {
     && Number(left.xpSpent || 0) === Number(right.xpSpent || 0);
 }
 
-function normalizeResources(raw, classRules, attributes, bonuses, errors) {
+function normalizeResources(raw, classRules, attributes, bonuses, errors, previous) {
   const result = { ...(raw || {}) };
   for (const [name, limits] of Object.entries(resourceLimits)) {
     result[name] = boundedInteger(result[name] ?? (name === 'humanity' ? 100 : 0), limits[0], limits[1], name, errors);
   }
   result.divinity = 100 - result.humanity;
-  result.pendingLuckBonus = boundedInteger(result.pendingLuckBonus ?? 0, 0, 1, 'Bônus pendente de Sorte', errors);
+  result.pendingLuckBonus = boundedInteger(result.pendingLuckBonus ?? 0, 0, 3, 'Bônus pendente de Sorte', errors);
   result.infusionsThisTurn = boundedInteger(result.infusionsThisTurn ?? 0, 0, 4, 'Infusões no turno', errors);
   result.spectralInfusionUsedThisTurn = result.spectralInfusionUsedThisTurn === true || result.spectralInfusionUsedThisTurn === 1 ? 1 : 0;
   if (classRules.id === 'swordsman') {
@@ -393,8 +408,12 @@ function normalizeResources(raw, classRules, attributes, bonuses, errors) {
     if (!resource.id || !resource.maximum) continue;
     const maximum = evaluateFormula(resource.maximum, attributes, bonuses);
     result[`${resource.id}Max`] = maximum;
+    const key = `${resource.id}Current`;
+    if (previous && previous[key] === result[key] && previous[`${resource.id}Max`] !== maximum && result[key] > maximum) {
+      result[key] = maximum;
+    }
     result[`${resource.id}Current`] = boundedInteger(
-      result[`${resource.id}Current`] ?? maximum,
+      result[`${resource.id}Current`] ?? resource.initial ?? maximum,
       0,
       maximum,
       resource.name || resource.id,
@@ -554,13 +573,15 @@ function calculateDerivedStats(character, race, variant, characterClass, catalog
   };
 }
 
-function evaluateFormula(formula, attributes, bonuses) {
+export function evaluateFormula(formula, attributes, bonuses) {
   if (!formula || typeof formula !== 'object') return 0;
   const terms = formula.terms || {};
-  return Math.max(0, Math.floor(Number(formula.base || 0) + Object.entries(terms).reduce(
+  const total = Number(formula.base || 0) + Object.entries(terms).reduce(
     (sum, [id, weight]) => sum + Math.floor(Number(attributes?.[id] || 0) + Number(bonuses?.[id] || 0)) * Number(weight || 0),
     0,
-  )));
+  );
+  // Percentage sums can land just below a whole number (e.g. 5.999999999999999).
+  return Math.max(0, Math.floor(total + 1e-9));
 }
 
 function rulesOf(entry) {

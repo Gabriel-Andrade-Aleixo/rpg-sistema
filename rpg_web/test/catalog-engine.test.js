@@ -42,26 +42,26 @@ const classRules = [
   {
     name: 'Bárbaro', id: 'barbarian', defense: formula(0, { dexterity: .5, constitution: .5 }),
     hp: hp(formula(20, { constitution: 3 }), formula(8, { constitution: 1 }), { die: 12, ...formula(0, { constitution: 1 }) }, { die: 6, ...formula(6, { constitution: 1 }) }),
-    progression: [progression(1, 3, { strength: 1 }), progression(4, 10, { strength: 1, constitution: 1 })],
-    expected: { defense: 3, initialHp: 32, fixedHp: 12, rollBonus: 4, hybridBonus: 10, level10: { strength: 10, constitution: 7 } },
+    progression: [progression(1, 3, { constitution: 1 }), progression(4, 10, { strength: 1, constitution: 1 })],
+    expected: { defense: 3, initialHp: 32, fixedHp: 12, rollBonus: 4, hybridBonus: 10, level10: { constitution: 10, strength: 7 } },
   },
   {
     name: 'Mago', id: 'mage', defense: formula(0, { dexterity: .4, constitution: .4, intelligence: .2 }),
-    hp: hp(formula(10, { constitution: 3 }), formula(7, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 6, ...formula(3, { constitution: 1 }) }),
+    hp: hp(formula(10, { constitution: 3 }), formula(7, { constitution: 1 }), { die: 10, ...formula(0, { constitution: 1 }) }, { die: 6, ...formula(3, { constitution: 1 }) }),
     mana: formula(10, { intelligence: 3 }), progression: [progression(1, 10, { intelligence: 1 })],
     expected: { defense: 3, initialHp: 22, fixedHp: 11, rollBonus: 4, hybridBonus: 7, mana: 25, level10: { intelligence: 10 } },
   },
   {
-    name: 'Arqueiro Espectral', id: 'spectral_archer', defense: formula(0, { constitution: .4, dexterity: .3, intelligence: .3 }),
-    hp: hp(formula(10, { constitution: 2, dexterity: 2 }), formula(5, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 4, ...formula(4, { constitution: 1 }) }),
+    name: 'Arqueiro Espectral', id: 'spectral_archer', defense: formula(0, { constitution: .4, dexterity: .2, intelligence: .4 }),
+    hp: hp(formula(10, { constitution: 2, dexterity: 2 }), formula(6, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 4, ...formula(4, { constitution: 1 }) }),
     mana: formula(15, { intelligence: 1, dexterity: 2 }), progression: [progression(1, 3, { dexterity: 1 }), progression(4, 10, { dexterity: 1, intelligence: 1 })],
-    expected: { defense: 4, initialHp: 24, fixedHp: 9, rollBonus: 4, hybridBonus: 8, mana: 26, level10: { dexterity: 10, intelligence: 7 } },
+    expected: { defense: 4, initialHp: 24, fixedHp: 10, rollBonus: 4, hybridBonus: 8, mana: 26, level10: { dexterity: 10, intelligence: 7 } },
   },
   {
     name: 'Maestro Tático', id: 'tactical_maestro', defense: formula(0, { dexterity: .4, charisma: .4, intelligence: .2 }),
-    hp: hp(formula(10, { constitution: 3, charisma: 2 }), formula(5, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 4, ...formula(4, { constitution: 1 }) }),
-    mana: formula(7, { intelligence: 1, charisma: 3 }), progression: [progression(1, 3, { charisma: 1 }), progression(4, 10, { charisma: 1, intelligence: 1 })],
-    expected: { defense: 4, initialHp: 34, fixedHp: 9, rollBonus: 4, hybridBonus: 8, mana: 30, level10: { charisma: 10, intelligence: 7 } },
+    hp: hp(formula(10, { constitution: 3, charisma: 2 }), formula(6, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 4, ...formula(4, { constitution: 1 }) }),
+    mana: formula(7, { intelligence: 1, charisma: 2 }), progression: [progression(1, 3, { charisma: 1 }), progression(4, 10, { charisma: 1, intelligence: 1 })],
+    expected: { defense: 4, initialHp: 34, fixedHp: 10, rollBonus: 4, hybridBonus: 8, mana: 24, level10: { charisma: 10, intelligence: 7 } },
   },
   {
     name: 'Clérigo', id: 'cleric', defense: formula(0, { dexterity: .2, constitution: .4, faith: .4 }),
@@ -149,8 +149,21 @@ test('progressão de atributos acumula exatamente até o nível 10', () => {
     const classEntry = entryFor(rule);
     const character = recalculateCharacter({ ...emptyCharacter(), raceId: race.id, classId: classEntry.id, level: 10 }, { entries: [race, classEntry] });
     for (const [attribute, expected] of Object.entries(rule.expected.level10)) {
-      assert.equal(attributeBreakdown(character, attribute).total, expected, `${rule.name}: ${attribute}`);
+      const converted = expected === 10 ? 7.5 : 6;
+      assert.equal(attributeBreakdown(character, attribute).rawTotal, converted, `${rule.name}: ${attribute}`);
     }
+  }
+});
+
+test('pontos de classe preservam frações nas duas faixas, inclusive após reabrir', () => {
+  const race = { id: 'neutral', name: 'Neutra', category: 'Racas', description: '' };
+  const mage = entryFor(classRules[1]);
+  const catalog = { entries: [race, mage] };
+  for (const [base, level, raw] of [[3, 2, 5], [3, 3, 5.5], [3, 4, 6], [9, 3, 10.2], [10, 5, 11]]) {
+    const character = recalculateCharacter({ ...emptyCharacter(), raceId: race.id, classId: mage.id, attributes: { intelligence: base }, level }, catalog);
+    const value = attributeBreakdown(recalculateCharacter(character, catalog), 'intelligence');
+    assert.equal(value.rawTotal, raw);
+    assert.equal(character.maxMana, 10 + Math.floor(raw) * 3 + level - 1);
   }
 });
 
@@ -197,7 +210,7 @@ test('IDs antigos do Trello resolvem a ficha Zenitti e calculam CA oficial 14', 
       type: 'class',
       id: 'spectral_archer',
       defense: { base: 0, terms: { constitution: .4, dexterity: .3, intelligence: .3 } },
-      hp: hp(formula(10, { constitution: 2, dexterity: 2 }), formula(5, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 4, ...formula(4, { constitution: 1 }) }),
+      hp: hp(formula(10, { constitution: 2, dexterity: 2 }), formula(6, { constitution: 1 }), { die: 8, ...formula(0, { constitution: 1 }) }, { die: 4, ...formula(4, { constitution: 1 }) }),
       mana: formula(15, { intelligence: 1, dexterity: 2 }),
       attributeProgression: [progression(1, 3, { dexterity: 1 })],
     })}\n<!-- RPG_RULES_JSON_END -->`,
@@ -328,7 +341,7 @@ test('Elfo aplica Constituição, atributo versátil e exige conexão', () => {
     ...emptyCharacter(), name: 'Aelar', raceId: elf.id, classId: neutralClass.id,
     raceAttributeChoice: 'dexterity', raceConnection: 'Seu arco ancestral', maxHp: 10,
   }, { entries: [elf, neutralClass] });
-  assert.equal(attributeBreakdown(character, 'constitution').total, 1);
+  assert.equal(attributeBreakdown(character, 'constitution').total, 2); // Elfo + Bárbaro
   assert.equal(attributeBreakdown(character, 'dexterity').total, 1);
   assert.equal(validateCharacter(character, { entries: [elf, neutralClass] }).isValid, true);
 

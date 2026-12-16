@@ -44,17 +44,23 @@ class AttributeCalculator {
   }
 
   static double pointBonus(num startingValue, num points) {
-    var value = startingValue.toDouble();
+    var tenths = (startingValue * 10).round();
+    final start = tenths;
     for (var index = 0; index < points.toInt(); index += 1) {
-      value += value < 5 ? 1 : value < 10 ? .5 : .2;
+      tenths += tenths < 50
+          ? 10
+          : tenths < 100
+          ? 5
+          : 2;
     }
-    return value - startingValue;
+    return (tenths - start) / 10;
   }
 
-  double _apply(double current, Modifier modifier) => switch (modifier.operation) {
-    ModifierOperation.add => current + modifier.value,
-    ModifierOperation.subtract => current - modifier.value,
-    ModifierOperation.multiply => current * modifier.value,
-    ModifierOperation.overrideValue => modifier.value.toDouble(),
-  };
+  double _apply(double current, Modifier modifier) =>
+      switch (modifier.operation) {
+        ModifierOperation.add => current + modifier.value,
+        ModifierOperation.subtract => current - modifier.value,
+        ModifierOperation.multiply => current * modifier.value,
+        ModifierOperation.overrideValue => modifier.value.toDouble(),
+      };
 }

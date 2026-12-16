@@ -27,6 +27,7 @@ export default function CharacterWizard({ initial, catalog, onSave, onCancel, on
   const stepsRef = useRef(null);
   const [query, setQuery] = useState('');
   const [initialHealthRoll, setInitialHealthRoll] = useState('');
+  const recordedHealth = initial?.levelHistory?.find(record => record.level === 1);
   const groups = useMemo(() => catalogGroups(catalog), [catalog]);
   const race = findEntry(catalog, draft.raceId);
   const characterClass = findEntry(catalog, draft.classId);
@@ -74,7 +75,7 @@ export default function CharacterWizard({ initial, catalog, onSave, onCancel, on
     const rawRoll = Number(initialHealthRoll);
     const needsRoll = method !== 'fixed';
     if (initial === null || initial === undefined || progression === null || progression === undefined) return;
-    if (needsRoll && (initialHealthRoll === '' || rawRoll < 1 || rawRoll > Number(die || 0))) return;
+    if (needsRoll && (!Number.isInteger(rawRoll) || rawRoll < 1 || rawRoll > Number(die || 0))) return;
     const value = Number(initial) + Number(progression) + (needsRoll ? rawRoll : 0);
     const record = { level: 1, hpMethod: method, die: needsRoll ? `d${die}` : '', rollResult: needsRoll ? rawRoll : null, modifiers: Number(initial) + Number(progression), hpAdded: value, skillPoints: 0, classPoints: 0, abilities: [], proficiencies: [], createdAt: new Date().toISOString() };
     update({ maxHp: value, currentHp: value, levelHistory: [record, ...(draft.levelHistory || []).filter((item) => item.level !== 1)] });
@@ -128,7 +129,11 @@ export default function CharacterWizard({ initial, catalog, onSave, onCancel, on
         {step === 2 && <OfficialSelection entries={groups.playableRaces} selectedId={draft.raceId} onSelect={(id) => update({ raceId: id, raceVariant: '', raceAttributeChoice: '', raceConnection: '', raceConnectionPenalty: '', combatContext: { ...(draft.combatContext || {}), separatedFromConnection: false } })} empty="Nenhuma raça com regras completas foi encontrada no catálogo oficial." />}
         {step === 2 && parsedRace && <><VariantSelection variants={parsedRace.variants} selected={draft.raceVariant} onSelect={(raceVariant) => update({ raceVariant })} /><RaceSpecialChoices race={parsedRace} draft={draft} update={update} /><RuleSummary entry={race} chips={parsedRace.modifiers.map((item) => `${attributeLabel(item.targetId)}: ${Number(item.value) >= 0 ? '+' : ''}${item.value}`)} lines={[...parsedRace.proficiencies, ...parsedRace.abilities, ...parsedRace.traits]} /></>}
 
-        {step === 3 && <OfficialSelection entries={groups.playableClasses} selectedId={draft.classId} onSelect={(id) => update(id === draft.classId ? {} : { classId: id, maxHp: 0, currentHp: 0, levelHistory: [] })} empty="Nenhuma classe com regras completas foi encontrada no catálogo oficial." />}
+        {step === 3 && <OfficialSelection entries={groups.playableClasses} selectedId={draft.classId} onSelect={(id) => {
+          if (id === draft.classId) return;
+          setInitialHealthRoll('');
+          update(recordedHealth ? { classId: id } : { classId: id, hpProgressionMode: 'fixed', maxHp: 0, currentHp: 0, levelHistory: [] });
+        }} empty="Nenhuma classe com regras completas foi encontrada no catálogo oficial." />}
         {step === 3 && parsedClass && <RuleSummary entry={characterClass} chips={[
           parsedClass.hitDie ? `Dado d${parsedClass.hitDie}` : 'Dado de vida não informado',
           parsedClass.initialHpFormula?.label || (parsedClass.baseHp !== null ? `Vida inicial ${parsedClass.baseHp}` : 'Vida inicial não informada'),
@@ -145,13 +150,19 @@ export default function CharacterWizard({ initial, catalog, onSave, onCancel, on
 
         {step === 5 && <ProficiencySelection skills={groups.skills} automatic={[...(parsedRace?.proficiencies || []), ...(parsedClass?.proficiencies || [])]} selected={draft.manualProficiencies || []} onChange={(manualProficiencies) => update({ manualProficiencies })} />}
 
-        {step === 6 && <div className="healthChoice">
+        {step === 6 && recordedHealth && <div className="healthChoice">
+          <strong>Vida registrada no nível 1: {recordedHealth.hpAdded} HP</strong>
+          <span>Método: {({ fixed: 'Fixo', roll: 'Rolagem', hybrid: 'Híbrido' })[draft.hpProgressionMode]}
+            {recordedHealth.rollResult != null && ` · ${recordedHealth.die}: ${recordedHealth.rollResult}`}</span>
+          <span>Vida atual: {draft.currentHp}/{draft.maxHp}</span>
+        </div>}
+        {step === 6 && !recordedHealth && <div className="healthChoice">
           <div className="resourceHeadline"><strong>HP inicial calculado</strong><span>{parsedClass ? evaluateRuleFormula(parsedClass.initialHpFormula, draft) ?? parsedClass.baseHp ?? 'indisponível' : 'indisponível'}</span></div>
-          <p className="muted">A vida do nível 1 já inclui o ganho do método escolhido. Rolagem e híbrido exigem o resultado bruto do dado agora e a cada novo nível.</p>
+          <p className="muted">A vida do nível 1 já inclui o ganho do método escolhido. Para métodos com dado, informe o resultado bruto em cada nível.</p>
           <div className="segmented healthMethods">
             <button className={draft.hpProgressionMode === 'fixed' ? 'active' : ''} disabled={!parsedClass?.hpPerLevelBaseFormula} onClick={() => selectHealthMethod('fixed')}>Valor fixo</button>
             <button className={draft.hpProgressionMode === 'roll' ? 'active' : ''} disabled={!parsedClass?.hpPerLevelRollFormula} onClick={() => selectHealthMethod('roll')}>Rolagem d{parsedClass?.hitDie || '?'}</button>
-            <button className={draft.hpProgressionMode === 'hybrid' ? 'active' : ''} disabled={!parsedClass?.hpPerLevelHybridFormula} onClick={() => selectHealthMethod('hybrid')}>Híbrido d{parsedClass?.hybridDie || '?'}</button>
+            {(!parsedClass?.metadata?.legacyHybridOnly || initial?.hpProgressionMode === 'hybrid') && <button className={draft.hpProgressionMode === 'hybrid' ? 'active' : ''} disabled={!parsedClass?.hpPerLevelHybridFormula} onClick={() => selectHealthMethod('hybrid')}>Híbrido d{parsedClass?.hybridDie || '?'}</button>}
           </div>
           {draft.hpProgressionMode !== 'fixed' && <label>Resultado bruto do d{draft.hpProgressionMode === 'hybrid' ? parsedClass?.hybridDie : parsedClass?.hitDie}<input aria-label="Resultado do dado de vida no nível 1" type="number" min="1" max={draft.hpProgressionMode === 'hybrid' ? parsedClass?.hybridDie : parsedClass?.hitDie} value={initialHealthRoll} onChange={(event) => { setInitialHealthRoll(event.target.value); onDirtyChange?.(true); }} /></label>}
           <button className="primaryButton" disabled={!parsedClass || (draft.hpProgressionMode !== 'fixed' && !initialHealthRoll)} onClick={defineHealth}>Confirmar e calcular vida do nível 1</button>

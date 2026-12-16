@@ -34,10 +34,12 @@ import {
   humanityResistanceBonus,
   humanityStatus,
   humanityValue,
+  manifestationAction,
+  recoveryDifficulty,
 } from '../lib/humanity';
 import { calculateClassSessionXp, classXpCriteria } from '../lib/experience';
 import { changeHitPoints, recordDeathSave, resetDeathSaves } from '../lib/deathSaves';
-import { advanceSpectralTurn, infusionDamage, infusionManaCost, religionGrade, religionValue, spectralInfusions, spectralSpellPresets, useInfusion, useMagicArrow, useSpell } from '../lib/classActions';
+import { arrowCosts, advanceSpectralTurn, infusionDamage, infusionManaCost, religionGrade, religionValue, spectralInfusions, spectralSpellPresets, useInfusion, useMagicArrow, useSpell } from '../lib/classActions';
 import { advanceDemonicTurn, changeCorruption, corruptionStatus, corruptionValue, demonicDamageBonus, demonicIncomingDamageBonus, demonicSpellCost, isDemonicSpell, toggleDemonicZone } from '../lib/corruption';
 import { advanceTechniqueTurn, canLearnCombatTechniques, recordTechniqueTraining, saveCombatTechnique, setTechniqueCombatState, techniqueCostOptions, useCombatTechnique } from '../lib/combatTechniques';
 import { markSwordsmanAction, setSwordsmanThreats, startSwordsmanTurn, swordsmanState } from '../lib/swordsman';
@@ -142,7 +144,14 @@ export default function CharacterSheet({ character, catalog, onEdit, onUpdate, r
     <div className="sheetGrid">
       <section className="sheetHeader spanTwo">
         <RpgImage src={character.imageUrl} alt={character.name} className="sheetPortrait" fallback="◇" />
-        <div><span className="eyebrow">Ficha ativa</span><h2>{character.name}</h2><p>{race?.name || 'Raça indisponível'} · {classEntry?.name || 'Classe indisponível'} · Nível {character.level}</p></div>
+        <div className="sheetIdentity">
+          <h2>{character.name}</h2>
+          <p>{race?.name || 'Raça indisponível'} · {classEntry?.name || 'Classe indisponível'} · Nível {character.level}</p>
+          <div className="sheetVitals">
+            <strong>CA {armorClassValue(character, classEntry)}</strong>
+            <span>{character.classXp || 0}/{classXpRequired(character.level)} XP {character.level >= 10 ? 'de Excelência' : 'de classe'}</span>
+          </div>
+        </div>
         <div className="headerActions"><button className="primaryButton" disabled={!parsedClass} onClick={() => { setActiveTab('progress'); setXpDialog(canLevelUp ? 'level' : 'register'); }}>{canLevelUp ? 'Subir de nível' : 'Registrar XP'}</button><button className="ghostButton" onClick={onEdit}>Editar</button><button className="iconButton" aria-label="Exportar ficha" title="Exportar ficha" onClick={() => setExporting(true)}><Download aria-hidden="true" /></button></div>
       </section>
 
@@ -159,9 +168,15 @@ export default function CharacterSheet({ character, catalog, onEdit, onUpdate, r
 
       {activeTab === 'summary' && <>
       <Panel title="Vida e recursos" subtitle="Controles da sessão">
-        <HitPointControl character={character} raceEntry={race} onChange={persistCharacter} />
+        {humanityValue(character) === 0
+          ? <ManifestationControl character={character} onChange={persistCharacter} />
+          : <HitPointControl character={character} classId={parsedClass?.metadata?.id} raceEntry={race} onChange={persistCharacter} />}
+        {character.resources.unconscious === 1 && <div className="quickActions">
+          <strong>Inconsciente</strong>
+          <button onClick={() => persist({ resources: { ...character.resources, unconscious: 0 } })}>Concluir descanso curto</button>
+        </div>}
         <ResourceControl label="Mana" current={character.currentMana} max={character.maxMana} onChange={(currentMana) => persist({ currentMana })} />
-        {character.currentHp === 0 && <DeathSaves character={character} onChange={persistCharacter} />}
+        {character.currentHp === 0 && humanityValue(character) > 0 && <DeathSaves character={character} onChange={persistCharacter} />}
       </Panel>
 
       <DefensePanel character={character} classEntry={classEntry} parsedClass={parsedClass} />
@@ -186,6 +201,11 @@ export default function CharacterSheet({ character, catalog, onEdit, onUpdate, r
       {normalize(classEntry?.name || '') === 'arqueiro espectral' && <ClassActionsPanel character={character} classEntry={classEntry} onChange={persistCharacter} />}
       {parsedClass?.metadata?.id === 'swordsman' && <SwordsmanPanel character={character} catalog={catalog} onChange={persistCharacter} requestRoll={requestRoll} recordRoll={recordRoll} recordRolls={recordRolls} />}
 
+      {parsedClass?.metadata?.id === 'barbarian' && <Panel title="Fúria" subtitle="Força e dano físico">
+        <label><input type="checkbox" disabled={!character.combatContext?.inCombat || !character.currentHp} checked={!!character.resources.rage}
+          onChange={event => persist({ resources: { ...character.resources, rage: Number(event.target.checked) } })} /> Fúria ativa</label>
+        <Metric label="Bônus direto" value={'+' + (character.modifiers.find(item => item.id === 'rage_strength')?.value || 0)} />
+      </Panel>}
       <CombatTechniquesPanel character={character} parsedClass={parsedClass} onChange={persistCharacter} />
 
       <RuleContextPanel character={character} raceEntry={race} classEntry={classEntry} onChange={persistCharacter} />
@@ -243,6 +263,10 @@ export default function CharacterSheet({ character, catalog, onEdit, onUpdate, r
       <Panel title={race?.name || 'Raça'} subtitle="Descrição da raça" wide><p className="preWrap">{race ? displayDescription(race) || 'Sem descrição cadastrada.' : 'Raça indisponível no catálogo.'}</p></Panel>
       {character.raceConnection && <Panel title="Conexão élfica" subtitle={character.combatContext?.separatedFromConnection ? 'Separado da conexão' : 'Conexão presente'} wide><p className="preWrap"><strong>Vínculo:</strong> {character.raceConnection}{'\n\n'}<strong>Penalidade ao se separar:</strong> {character.raceConnectionPenalty || 'Definida pelo Mestre conforme a força da conexão.'}</p></Panel>}
       <Panel title={classEntry?.name || 'Classe'} subtitle="Descrição completa da classe" wide><p className="preWrap">{classEntry ? displayDescription(classEntry) || 'Sem descrição cadastrada.' : 'Classe indisponível no catálogo.'}</p></Panel>
+      <Panel title="Regras da mesa" subtitle="V0.5.2 Beta" wide>
+        {catalog.entries.filter(entry => entry.category === 'Sistema').map(entry =>
+          <details key={entry.id} className="spellDescription"><summary>{entry.name}</summary><p className="preWrap">{displayDescription(entry)}</p></details>)}
+      </Panel>
       <Panel title="Anotações"><p className="preWrap">{character.notes?.join('\n') || 'Sem anotações.'}</p></Panel>
       </>}
 
@@ -270,14 +294,14 @@ function DefensePanel({ character, classEntry, parsedClass }) {
   });
   const formulaBase = Number(activeFormula?.base || 0);
   const rawDefense = formulaBase + termValues.reduce((sum, term) => sum + term.contribution, 0);
-  const roundedDefense = Math.max(0, Math.floor(rawDefense));
   const statModifiers = (character.modifiers || []).filter((item) => item.targetType === 'stat' && ['defense', 'armorClass', 'armorclass'].includes(item.targetId));
   const defenseBonus = statModifiers.filter((item) => item.targetId === 'defense').reduce((sum, item) => sum + Number(item.value || 0), 0);
   const armorClassBonus = statModifiers.filter((item) => ['armorClass', 'armorclass'].includes(item.targetId)).reduce((sum, item) => sum + Number(item.value || 0), 0);
   const defense = defenseValue(character, classEntry);
+  const roundedDefense = defense - defenseBonus;
   const armorClass = armorClassValue(character, classEntry);
   const adaptive = Boolean(character.combatContext?.enemyWithinTwoMeters && parsedClass?.metadata?.conditionalDefense?.enemyWithinTwoMeters);
-  return <Panel title="Defesa e Classe de Armadura" subtitle={adaptive ? 'Defesa adaptativa ativa' : 'Valores atuais'}><div className="metricGrid"><Metric label="Defesa" value={defense} /><Metric label="CA" value={armorClass} /></div><div className="calculationBreakdown"><strong>Cálculo bruto</strong>{termValues.map((term) => <span key={term.attribute}>{attributeLabel(term.attribute)}: {term.value} × {Math.round(Number(term.weight) * 100)}% = {formatDecimal(term.contribution)}</span>)}{formulaBase !== 0 && <span>Base da fórmula: {formatSigned(formulaBase)}</span>}<span>Soma bruta: {formatDecimal(rawDefense)} → floor = {roundedDefense}</span><span>Defesa: {roundedDefense} {formatSigned(defenseBonus)} = {defense}</span><span>CA: 10 + {defense} {formatSigned(armorClassBonus)} = {armorClass}</span></div>{statModifiers.length > 0 && <div className="modifierSummary">{statModifiers.map((item) => <span key={item.id}>{item.sourceName}: {formatSigned(item.value)} {item.targetId === 'defense' ? 'Defesa' : 'CA'}</span>)}</div>}</Panel>;
+  return <Panel title="Defesa e Classe de Armadura" subtitle={adaptive ? 'Defesa adaptativa ativa' : 'Valores atuais'}><div className="metricGrid"><Metric label="Defesa" value={defense} /><Metric label="CA" value={armorClass} />{character.resources?.humanity === 1 && <Metric label="CA não divina" value={armorClass + 6} />}</div><div className="calculationBreakdown"><strong>Cálculo bruto</strong>{termValues.map((term) => <span key={term.attribute}>{attributeLabel(term.attribute)}: {term.value} × {Math.round(Number(term.weight) * 100)}% = {formatDecimal(term.contribution)}</span>)}{formulaBase !== 0 && <span>Base da fórmula: {formatSigned(formulaBase)}</span>}<span>Soma bruta: {formatDecimal(rawDefense)} → arredondada para baixo: {roundedDefense}</span><span>Defesa: {roundedDefense} {formatSigned(defenseBonus)} = {defense}</span><span>CA: 10 + {defense} {formatSigned(armorClassBonus)} = {armorClass}</span></div>{statModifiers.length > 0 && <div className="modifierSummary">{statModifiers.map((item) => <span key={item.id}>{item.sourceName}: {formatSigned(item.value)} {item.targetId === 'defense' ? 'Defesa' : 'CA'}</span>)}</div>}</Panel>;
 }
 
 function formatDecimal(value) {
@@ -289,32 +313,60 @@ function formatSigned(value) {
   return `${number >= 0 ? '+' : '-'} ${formatDecimal(Math.abs(number))}`;
 }
 
-function HitPointControl({ character, raceEntry, onChange }) {
+function ManifestationControl({ character, onChange }) {
+  const [amount, setAmount] = useState('');
+  const { resources, currentHp, maxHp } = character;
+  const value = Number(amount);
+  const valid = Number.isInteger(value) && value > 0;
+  const die = valid && value <= 20;
+  function apply(action) {
+    onChange(manifestationAction(character, action, value));
+    setAmount('');
+  }
+  if (resources.dead || currentHp <= -maxHp) return <strong>Morte definitiva · {currentHp} HP</strong>;
+  return <div className="humanityStatus">
+    <strong>Manifestação Divina Total · {currentHp} / {maxHp} HP</strong>
+    <p>Deterioração: 1d20 + {2 * (resources.recoveryFailures || 0)} · Recuperação: CD {recoveryDifficulty(character)} · Limite: {-maxHp} HP</p>
+    <label>Resultado do d20 ou dano divino<input type="number" min="1" value={amount} onChange={event => setAmount(event.target.value)} /></label>
+    <div className="quickActions">
+      {resources.recoveryReady
+        ? <button disabled={!die} onClick={() => apply('self')}>Testar recuperação</button>
+        : <button disabled={!die} onClick={() => apply('turn')}>Deterioração do turno</button>}
+      {currentHp <= 0 && <button disabled={!die} onClick={() => apply('ally')}>Testar auxílio</button>}
+      <button disabled={!valid} onClick={() => apply('damage')}>Aplicar dano divino</button>
+    </div>
+  </div>;
+}
+
+function HitPointControl({ character, classId, raceEntry, onChange }) {
   const [amount, setAmount] = useState(1);
   const [damageType, setDamageType] = useState('physical');
   const race = raceEntry ? parseRace(raceEntry, character.raceVariant) : null;
   const mechanics = race?.metadata || {};
   const physicalReduction = (mechanics.damageReduction || [])
     .filter((rule) => rule.type === 'physical')
-    .reduce((total, rule) => total + Number(rule.value || 0), 0);
+    .reduce((total, rule) => total + Number(rule.value || 0), classId === 'barbarian' && character.level >= 4 ? 2 : 0);
   const healingCap = Number(mechanics.healingCapPercent || 100);
-  const delta = Math.max(1, Number(amount) || 1);
+  const delta = Number.isSafeInteger(Number(amount)) && Number(amount) > 0 ? Number(amount) : 0;
   const maximum = Math.max(0, Number(character.maxHp) || 0);
   const current = Math.min(maximum, Math.max(0, Number(character.currentHp) || 0));
   const cap = Math.floor(maximum * healingCap / 100);
 
   function takeDamage() {
     const reduction = damageType === 'physical' ? physicalReduction : 0;
-    const applied = Math.max(0, delta - reduction);
-    onChange(changeHitPoints(character, current - applied));
+    const vulnerable = character.resources?.rage && (damageType === 'magical' || current * 5 < maximum);
+    const applied = Math.max(0, Math.floor(delta * (vulnerable ? 1.5 : 1)) - reduction);
+    const next = changeHitPoints(character, current - applied);
+    onChange(classId === 'spectral_archer' && next.currentHp < current ? advanceSpectralTurn(next, { tookDamage: true }) : next);
   }
 
   function heal(longRest = false) {
-    onChange(changeHitPoints(character, longRest ? maximum : Math.min(cap, current + delta)));
+    const next = changeHitPoints(character, longRest ? maximum : Math.max(current, Math.min(cap, current + delta)));
+    onChange(longRest ? { ...next, resources: { ...next.resources, unconscious: 0 } } : next);
   }
 
   const percent = maximum ? current / maximum * 100 : 0;
-  return <div className="resourceControl"><div className="resourceHeader"><strong>Vida</strong><span>{current}/{maximum}</span></div><div className="resourceBar"><span style={{ width: `${percent}%` }} /></div><div className="hpAdjust"><input aria-label="Quantidade de vida" type="number" min="1" value={amount} onChange={(event) => setAmount(event.target.value)} /><select aria-label="Tipo de dano" value={damageType} onChange={(event) => setDamageType(event.target.value)}><option value="physical">Físico</option><option value="magical">Mágico</option><option value="divine">Divino</option><option value="other">Outro</option></select><button className="removeButton" disabled={!current} onClick={takeDamage}>Aplicar dano</button><button disabled={current >= cap} onClick={() => heal(false)}>Curar</button><button disabled={current >= maximum} onClick={() => heal(true)}>Descanso longo</button></div>{physicalReduction > 0 && <p className="muted">Dano físico recebido é reduzido em {physicalReduction}.</p>}{healingCap < 100 && <p className="muted">Curas comuns alcançam no máximo {healingCap}% da vida. Descanso longo ignora esse limite.</p>}</div>;
+  return <div className="resourceControl"><div className="resourceHeader"><strong>Vida</strong><span>{current}/{maximum}</span></div><div className="resourceBar"><span style={{ width: `${percent}%` }} /></div><div className="hpAdjust"><input aria-label="Quantidade de vida" type="number" min="1" value={amount} onChange={(event) => setAmount(event.target.value)} /><select aria-label="Tipo de dano" value={damageType} onChange={(event) => setDamageType(event.target.value)}><option value="physical">Físico</option><option value="magical">Mágico</option><option value="divine">Divino</option><option value="other">Outro</option></select><button className="removeButton" disabled={!current || !delta} onClick={takeDamage}>Aplicar dano</button><button className="healButton" disabled={current >= cap || !delta} onClick={() => heal(false)}>Curar</button><button disabled={current >= maximum && !character.resources?.unconscious} onClick={() => heal(true)}>Descanso longo</button></div>{physicalReduction > 0 && <p className="muted">Dano físico recebido é reduzido em {physicalReduction}.</p>}{healingCap < 100 && <p className="muted">Curas comuns alcançam no máximo {healingCap}% da vida. Descanso longo ignora esse limite.</p>}</div>;
 }
 
 function RuleContextPanel({ character, raceEntry, classEntry, onChange }) {
@@ -401,7 +453,9 @@ function CombatTechniquesPanel({ character, parsedClass, onChange }) {
     onChange(setTechniqueCombatState(character, active));
   }
 
-  if (!eligible) return <Panel title="Técnicas de combate" subtitle="Treinamento marcial" wide><p className="muted">A regra permite técnicas para classes que lutam sem Mana ou que utilizam armas. Esta classe não atende aos critérios estruturados atuais.</p></Panel>;
+  if (!eligible) return <Panel title="Combate" subtitle={inCombat ? 'Em combate' : 'Fora de combate'}>
+    <button onClick={() => setCombat(!inCombat)}>{inCombat ? 'Encerrar combate' : 'Iniciar combate'}</button>
+  </Panel>;
 
   return <Panel title="Técnicas de combate" subtitle="Golpes treinados fora de combate" wide>
     {error && <p className="validationError">{error}</p>}
@@ -437,8 +491,8 @@ function CombatTechniquesPanel({ character, parsedClass, onChange }) {
 function ResourceControl({ label, current, max, onChange, readOnly = false }) {
   const [amount, setAmount] = useState(1);
   const safeMax = Math.max(0, Number(max) || 0), safeCurrent = Math.min(Math.max(0, Number(current) || 0), safeMax), percent = safeMax ? safeCurrent / safeMax * 100 : 0;
-  const delta = Math.max(1, Number(amount) || 1);
-  return <div className="resourceControl"><div className="resourceHeader"><strong>{label}</strong><span>{safeCurrent}/{safeMax}</span></div><div className="resourceBar"><span style={{ width: `${percent}%` }} /></div>{!readOnly && <div className="resourceAdjust"><input aria-label={`Quantidade para ajustar ${label}`} type="number" min="1" value={amount} onChange={(event) => setAmount(event.target.value)} /><button title={`Subtrair ${label}`} disabled={!safeCurrent} onClick={() => onChange(Math.max(0, safeCurrent - delta))}>−</button><button title={`Somar ${label}`} disabled={safeCurrent >= safeMax} onClick={() => onChange(Math.min(safeMax, safeCurrent + delta))}>+</button><button onClick={() => onChange(safeMax)}>Cheio</button></div>}</div>;
+  const delta = Number.isSafeInteger(Number(amount)) && Number(amount) > 0 ? Number(amount) : 0;
+  return <div className={label === 'Mana' ? 'resourceControl mana' : 'resourceControl'}><div className="resourceHeader"><strong>{label}</strong><span>{safeCurrent}/{safeMax}</span></div><div className="resourceBar"><span style={{ width: `${percent}%` }} /></div>{!readOnly && <div className="resourceAdjust"><input aria-label={`Quantidade para ajustar ${label}`} type="number" min="1" value={amount} onChange={(event) => setAmount(event.target.value)} /><button title={`Subtrair ${label}`} disabled={!safeCurrent || !delta} onClick={() => onChange(Math.max(0, safeCurrent - delta))}>−</button><button title={`Somar ${label}`} disabled={safeCurrent >= safeMax || !delta} onClick={() => onChange(Math.min(safeMax, safeCurrent + delta))}>+</button><button onClick={() => onChange(safeMax)}>Cheio</button></div>}</div>;
 }
 
 function DeathSaves({ character, onChange }) {
@@ -446,21 +500,28 @@ function DeathSaves({ character, onChange }) {
   return <div className="deathSaves"><div><strong>Testes contra a morte</strong><span>{dead ? 'Personagem morto' : 'Vida zerada'}</span></div><div className="metricGrid"><Metric label="Acertos" value={`${successes}/3`} /><Metric label="Erros" value={`${failures}/3`} /></div><div className="quickActions"><button className="primaryButton" disabled={dead} onClick={() => onChange(recordDeathSave(character, true))}>Registrar acerto</button><button disabled={dead} onClick={() => onChange(recordDeathSave(character, false))}>Registrar erro</button><button onClick={() => onChange(resetDeathSaves(character))}>Zerar testes</button></div><p className="muted">Ao alcançar 3 acertos, o personagem retorna com 1 ponto de vida.</p></div>;
 }
 
+function ArrowPower({ sides, onChange }) {
+  return <label>Manifestação<select value={sides} onChange={event => onChange(Number(event.target.value))}>
+    {Object.entries(arrowCosts).map(([die, cost]) => <option key={die} value={die}>2d{die} · {cost} PM</option>)}
+  </select></label>;
+}
+
 function ClassActionsPanel({ character, classEntry, onChange }) {
   const [error, setError] = useState('');
+  const [sides, setSides] = useState(4);
   const [arrowDamage, setArrowDamage] = useState(2);
   const [attacksThisTurn, setAttacksThisTurn] = useState(1);
 
   function applyInfusion(infusion) {
-    const result = useInfusion(character, infusion, { baseDamage: arrowDamage, attacksThisTurn });
+    const result = useInfusion(character, infusion, { baseDamage: arrowDamage, sides, attacksThisTurn });
     setError(result.error);
     if (!result.error) onChange(result.character);
   }
 
-  return <Panel title="Flecha Mágica" subtitle="Disparo 2d4 e infusões do Arqueiro Espectral" wide>
+  return <Panel title="Flecha Mágica" subtitle="Manifestação e infusões do Arqueiro Espectral" wide>
     {error && <p className="validationError">{error}</p>}
     <div className="quickActions"><button onClick={() => onChange(advanceSpectralTurn(character, { attacked: true }))}>Novo turno · atacou</button><button onClick={() => onChange(advanceSpectralTurn(character, { attacked: false }))}>Não atacou</button><button onClick={() => onChange(advanceSpectralTurn(character, { tookDamage: true }))}>Sofreu dano</button></div>
-    <section className="classActionBlock"><h4>Flecha Mágica e infusões</h4><p className="muted">A Flecha Mágica causa 2d4 de dano. Informe o total obtido; a infusão escolhida aprimora o disparo e aplica Cadência, Mana e Foco.</p><div className="arrowInputs"><label>Resultado dos 2d4<input type="number" min="2" max="8" value={arrowDamage} onChange={(event) => setArrowDamage(event.target.value)} /></label><label>Ataques no turno<input type="number" min="1" value={attacksThisTurn} onChange={(event) => setAttacksThisTurn(event.target.value)} /></label></div><div className="infusionGrid">{spectralInfusions.map((infusion) => { const cadence = Number(character.resources?.cadenciaCurrent || 0); const mana = infusionManaCost(infusion, cadence, attacksThisTurn); const damage = infusionDamage(infusion, arrowDamage, cadence); return <article key={infusion.id}><div><strong>Infusão: {infusion.name}</strong><span>{mana} PM · {infusion.focusCost} Foco</span></div><p>{infusion.effect}</p><div className="arrowDamage"><span>Dano da Flecha Mágica</span><strong>{damage.hit}</strong>{damage.chainTargets > 0 && <><span>Alvos encadeados</span><strong>{damage.chainTargets}</strong></>}</div><button className="primaryButton compactButton" onClick={() => applyInfusion(infusion)}>Aplicar infusão</button></article>; })}</div></section>
+    <section className="classActionBlock"><h4>Flecha Mágica e infusões</h4><p className="muted">O custo do disparo inclui a manifestação e a infusão.</p><div className="arrowInputs"><ArrowPower sides={sides} onChange={setSides} /><label>Resultado dos 2d{sides}<input type="number" min="2" max={sides * 2} value={arrowDamage} onChange={(event) => setArrowDamage(event.target.value)} /></label><label>Ataques no turno<input type="number" min="1" value={attacksThisTurn} onChange={(event) => setAttacksThisTurn(event.target.value)} /></label></div><div className="infusionGrid">{spectralInfusions.map((infusion) => { const cadence = Number(character.resources?.cadenciaCurrent || 0); const mana = arrowCosts[sides] + infusionManaCost(infusion, cadence, attacksThisTurn); const damage = infusionDamage(infusion, arrowDamage, cadence); return <article key={infusion.id}><div><strong>Infusão: {infusion.name}</strong><span>{mana} PM no total</span></div><p>{infusion.effect}</p><div className="arrowDamage"><span>Dano da Flecha Mágica</span><strong>{damage.hit}</strong>{damage.chainTargets > 0 && <><span>Alvos encadeados</span><strong>{damage.chainTargets}</strong></>}</div><button className="primaryButton compactButton" onClick={() => applyInfusion(infusion)}>Aplicar infusão</button></article>; })}</div></section>
   </Panel>;
 }
 
@@ -527,6 +588,7 @@ function SpellbookPanel({ character, catalog, classEntry, onChange }) {
   const [editingTopic, setEditingTopic] = useState('');
   const [topicDraft, setTopicDraft] = useState('');
   const [error, setError] = useState('');
+  const [sides, setSides] = useState(4);
   const [arrowDamage, setArrowDamage] = useState(2);
   const [attacksThisTurn, setAttacksThisTurn] = useState(1);
   const knownCatalogIds = new Set((character.spells || []).map((spell) => spell.catalogId).filter(Boolean));
@@ -566,9 +628,9 @@ function SpellbookPanel({ character, catalog, classEntry, onChange }) {
     setShowCustom(false);
   }
 
-  function cast(spell, successful) {
+  function cast(spell, successful, criticalFailure = false) {
     if (spell.actionType === 'spectral_arrow') {
-      const result = useMagicArrow(character, spell, { successful });
+      const result = useMagicArrow(character, spell, { successful, sides });
       setError(result.error);
       if (!result.error) onChange(result.character);
       return;
@@ -576,12 +638,12 @@ function SpellbookPanel({ character, catalog, classEntry, onChange }) {
     if (spell.actionType === 'spectral_infusion') {
       const infusion = spectralInfusions.find((item) => item.id === spell.actionId);
       if (!infusion) { setError('Infusão do catálogo não encontrada.'); return; }
-      const result = useInfusion(character, infusion, { baseDamage: arrowDamage, attacksThisTurn, successful, spellId: spell.id });
+      const result = useInfusion(character, infusion, { baseDamage: arrowDamage, sides, attacksThisTurn, successful, spellId: spell.id });
       setError(result.error);
       if (!result.error) onChange(result.character);
       return;
     }
-    const result = useSpell(character, spell, successful);
+    const result = useSpell(character, spell, successful, criticalFailure);
     setError(result.error);
     if (!result.error) onChange(result.character);
   }
@@ -601,10 +663,19 @@ function SpellbookPanel({ character, catalog, classEntry, onChange }) {
     <Panel title="Grimório do personagem" subtitle="Magias organizadas por tópico" wide>
       <div className="spellResources"><Metric label="Mana" value={`${character.currentMana}/${character.maxMana}`} /><Metric label="Foco" value={character.resources?.focoCurrent ?? '—'} /><Metric label="Religião" value={`${religionValue(character)} · Grau ${religionGrade(character)}`} /><Metric label="Humanidade" value={humanityValue(character)} /><Metric label="Corrupção" value={corruptionValue(character)} /><Metric label="Magias" value={(character.spells || []).length} /></div>
       {error && <p className="validationError">{error}</p>}
-      {normalize(classEntry?.name || '') === 'arqueiro espectral' && <div className="spectralSpellNotice"><div><strong>Flecha Mágica</strong><span>Dano natural: 2d4</span></div><p>Precisão, Impacto, Perfurante, Cinética e Espectral são infusões que aprimoram a mesma Flecha Mágica.</p><div className="classSpellPresets">{spectralSpellPresets.filter((preset) => !knownActionIds.has(preset.actionId)).map((preset) => <button className="ghostButton compactButton" key={preset.actionId} onClick={() => addClassSpell(preset)}><Plus aria-hidden="true" />{preset.name}</button>)}</div><div className="arrowInputs"><label>Resultado dos 2d4<input type="number" min="2" max="8" value={arrowDamage} onChange={(event) => setArrowDamage(event.target.value)} /></label><label>Ataques no turno<input type="number" min="1" value={attacksThisTurn} onChange={(event) => setAttacksThisTurn(event.target.value)} /></label></div></div>}
+      {normalize(classEntry?.name || '') === 'arqueiro espectral' && <div className="spectralSpellNotice"><div><strong>Flecha Mágica</strong><span>2d{sides} · {arrowCosts[sides]} PM</span></div><div className="classSpellPresets">{spectralSpellPresets.filter((preset) => !knownActionIds.has(preset.actionId)).map((preset) => <button className="ghostButton compactButton" key={preset.actionId} onClick={() => addClassSpell(preset)}><Plus aria-hidden="true" />{preset.name}</button>)}</div><div className="arrowInputs"><ArrowPower sides={sides} onChange={setSides} /><label>Resultado dos 2d{sides}<input type="number" min="2" max={sides * 2} value={arrowDamage} onChange={(event) => setArrowDamage(event.target.value)} /></label><label>Ataques no turno<input type="number" min="1" value={attacksThisTurn} onChange={(event) => setAttacksThisTurn(event.target.value)} /></label></div></div>}
       <div className="spellbookActions"><details ref={pickerRef} className="catalogSpellPicker"><summary>Adicionar magia existente</summary><label>Buscar no catálogo<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome, grau, escola ou efeito" /></label><div>{available.length ? available.slice(0, 60).map((entry) => { const parsed = parseCatalogSpell(entry); return <article key={entry.id}><RpgImage src={entry.imageUrl} alt={entry.name} className="spellCatalogImage" fallback="✦" /><div><strong>{entry.name}</strong><span>{parsed.topic} · {parsed.manaCost} PM · {parsed.humanityCost} HM</span><small>{parsed.damage || parsed.description}</small></div><button className="primaryButton compactButton" onClick={() => addCatalogSpell(entry)}>Adicionar</button></article>; }) : <p className="muted">Nenhuma magia disponível para esta busca.</p>}</div></details><button className="ghostButton" onClick={() => setShowCustom(!showCustom)}>{showCustom ? 'Cancelar criação' : 'Criar magia personalizada'}</button></div>
       {showCustom && <form className="spellForm customSpellForm" onSubmit={addCustomSpell}><label>Nome<input required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label>Tópico<input value={form.topic} onChange={(event) => setForm({ ...form, topic: event.target.value })} /></label><label>Tipo<select value={form.type} onChange={(event) => setForm({ ...form, type: event.target.value })}><option>Comum</option><option>Espiritual</option><option>Divina</option><option>Feitiço</option><option>Demoníaca</option></select></label><label>Mana<input type="number" min="0" value={form.manaCost} onChange={(event) => setForm({ ...form, manaCost: event.target.value })} /></label><label>Foco<input type="number" min="0" value={form.focusCost} onChange={(event) => setForm({ ...form, focusCost: event.target.value })} /></label><label>Humanidade<input type="number" min="0" value={form.humanityCost} onChange={(event) => setForm({ ...form, humanityCost: event.target.value })} /></label><label>Dano ou efeito<input value={form.damage} onChange={(event) => setForm({ ...form, damage: event.target.value })} /></label><label>Alcance<input value={form.range} onChange={(event) => setForm({ ...form, range: event.target.value })} /></label><label className="spanForm">Descrição<textarea rows="3" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label><button className="primaryButton" type="submit">Criar magia</button></form>}
-      {!grouped.length ? <div className="spellbookEmpty"><Sparkles aria-hidden="true" /><p>Adicione magias do catálogo oficial para montar o grimório.</p></div> : <div className="spellTopics">{grouped.map(([topic, spells]) => <section key={topic}><header><div><span>Tópico</span><h4>{topic}</h4></div><strong>{spells.length}</strong></header><div className="spellList">{spells.map((spell) => { const manaCost = isDemonicSpell(spell) ? demonicSpellCost(character, spell.manaCost) : spell.manaCost; return <article key={spell.id}><RpgImage src={spell.imageUrl} alt="" className="spellImage" fallback="✦" /><div className="spellMain"><div><strong>{spell.name}</strong><span>{spell.type} · {manaCost} PM{spell.focusCost ? ` · ${spell.focusCost} Foco` : ''}{spell.humanityCost ? ` · ${spell.humanityCost} HM` : ''}</span><small>{Number(spell.successfulUses || 0) >= 3 ? 'Estável após 3 sucessos' : `${spell.successfulUses || 0}/3 usos bem-sucedidos`}</small></div>{spell.damage && <p><b>Dano/Efeito:</b> {spell.damage}{isDemonicSpell(spell) && demonicDamageBonus(character) > 0 ? ` · +${demonicDamageBonus(character)} pela Corrupção` : ''}</p>}{spell.range && <p><b>Alcance:</b> {spell.range}</p>}<details className="spellDescription"><summary>Descrição</summary><p className="preWrap">{spell.description || 'Sem descrição.'}</p></details>{editingTopic === spell.id ? <div className="topicEditor"><input aria-label={`Tópico de ${spell.name}`} value={topicDraft} onChange={(event) => setTopicDraft(event.target.value)} /><button className="primaryButton compactButton" onClick={() => saveTopic(spell)}>Salvar</button><button className="ghostButton compactButton" onClick={() => setEditingTopic('')}>Cancelar</button></div> : <button className="topicButton" onClick={() => { setEditingTopic(spell.id); setTopicDraft(spell.topic || 'Sem tópico'); }}>Organizar tópico</button>}<div className="quickActions"><button className="primaryButton compactButton" onClick={() => cast(spell, true)}>Usar com sucesso</button><button className="ghostButton compactButton" onClick={() => cast(spell, false)}>Registrar falha</button><button className="removeButton compactButton" onClick={() => removeSpell(spell)}>Remover</button></div></div></article>; })}</div></section>)}</div>}
+      {!grouped.length ? <div className="spellbookEmpty"><Sparkles aria-hidden="true" /><p>Adicione magias do catálogo oficial para montar o grimório.</p></div> : <div className="spellTopics">{grouped.map(([topic, spells]) => <section key={topic}><header><div><span>Tópico</span><h4>{topic}</h4></div><strong>{spells.length}</strong></header><div className="spellList">{spells.map((saved) => {
+        const preset = saved.actionType?.startsWith('spectral_') && spectralSpellPresets.find(item => item.actionId === saved.actionId);
+        const spell = preset ? { ...saved, ...preset, damage: preset.damage.replaceAll('2d4', '2d' + sides), topic: saved.topic } : saved;
+        const manaCost = preset
+          ? arrowCosts[sides] + (preset.actionType === 'spectral_infusion' ? infusionManaCost(preset, character.resources?.cadenciaCurrent, attacksThisTurn) : 0)
+          : isDemonicSpell(spell) ? demonicSpellCost(character, spell.manaCost) : spell.manaCost;
+        const costDetail = preset?.actionType === 'spectral_infusion'
+          ? ` (${arrowCosts[sides]} da flecha + ${manaCost - arrowCosts[sides]} da infusão)`
+          : '';
+        return <article key={spell.id}><RpgImage src={spell.imageUrl} alt="" className="spellImage" fallback="✦" /><div className="spellMain"><div><strong>{spell.name}</strong><span>{spell.type} · {manaCost} PM{costDetail}{spell.focusCost ? ` · ${spell.focusCost} Foco` : ''}{spell.humanityCost && !(spell.type === 'Divina' && character.resources?.humanity <= 10) ? ` · ${spell.humanityCost} HM` : ''}</span><small>{Number(spell.successfulUses || 0) >= 3 ? 'Estável após 3 sucessos' : `${spell.successfulUses || 0}/3 usos bem-sucedidos`}</small></div>{spell.damage && <p><b>Dano/Efeito:</b> {spell.damage}{isDemonicSpell(spell) && demonicDamageBonus(character) > 0 ? ` · +${demonicDamageBonus(character)} pela Corrupção` : ''}</p>}{spell.range && <p><b>Alcance:</b> {spell.range}</p>}<details className="spellDescription"><summary>Descrição</summary><p className="preWrap">{spell.description || 'Sem descrição.'}</p></details>{editingTopic === spell.id ? <div className="topicEditor"><input aria-label={`Tópico de ${spell.name}`} value={topicDraft} onChange={(event) => setTopicDraft(event.target.value)} /><button className="primaryButton compactButton" onClick={() => saveTopic(spell)}>Salvar</button><button className="ghostButton compactButton" onClick={() => setEditingTopic('')}>Cancelar</button></div> : <button className="topicButton" onClick={() => { setEditingTopic(spell.id); setTopicDraft(spell.topic || 'Sem tópico'); }}>Organizar tópico</button>}<div className="quickActions"><button className="primaryButton compactButton" onClick={() => cast(spell, true)}>Usar com sucesso</button><button className="ghostButton compactButton" onClick={() => cast(spell, false)}>Registrar falha</button>{!spell.actionType?.startsWith('spectral_') && <button className="ghostButton compactButton" onClick={() => cast(spell, false, true)}>Falha crítica</button>}<button className="removeButton compactButton" onClick={() => removeSpell(spell)}>Remover</button></div></div></article>; })}</div></section>)}</div>}
       {!!character.actionHistory?.length && <details className="xpHistory"><summary>Histórico de uso</summary>{character.actionHistory.slice(0, 20).map((action) => <p key={action.id}><b>{action.name}</b> · {action.result || 'Usada'} · {action.manaSpent} PM · {action.focusSpent} Foco · {action.humanitySpent} Humanidade</p>)}</details>}
     </Panel>
   </>;
@@ -613,19 +684,39 @@ function SpellbookPanel({ character, catalog, classEntry, onChange }) {
 function LuckPanel({ character, onChange, requestRoll, recordRoll }) {
   const luck = Math.max(0, Math.min(3, Number(character.resources?.luck || 0)));
 
-  function consume() {
-    if (!luck) return;
-    const label = luck === 1 ? 'Repetir uma rolagem' : luck === 2 ? 'Adicionar +1 à próxima rolagem' : 'Repetir o dano de um ataque';
+  const last = character.rollHistory?.[0];
+  const sides = Number(last?.die?.replace(/^d/i, ''));
+  function consume(mode) {
+    if (!luck || !last) return;
+    const label = { reroll: 'Segunda chance', best: 'Favor da sorte', bonus: '+3 no resultado', max: 'Intervenção do destino' }[mode];
     const next = {
       ...character,
-      resources: { ...character.resources, luck: 0, pendingLuckBonus: luck === 2 ? 1 : 0 },
+      resources: { ...character.resources, luck: 0, pendingLuckBonus: 0 },
       actionHistory: [{ id: `luck_${Date.now()}`, name: `Sorte ${luck}`, result: label, manaSpent: 0, focusSpent: 0, humanitySpent: 0, createdAt: new Date().toISOString() }, ...(character.actionHistory || [])].slice(0, 100),
     };
-    onChange(next);
-    if (luck !== 2) requestRoll({ characterId: character.id, type: luck === 3 ? 'damage' : 'luck', name: label, sides: luck === 3 ? 6 : 20, modifiers: [], penalties: 0, origin: 'luck' }, (record) => onChange({ ...next, rollHistory: [record, ...(next.rollHistory || [])].slice(0, 30) }));
+    function save(record) {
+      onChange({ ...next, rollHistory: [record, ...character.rollHistory].slice(0, 30) });
+    }
+    if (mode === 'bonus' || mode === 'max') {
+      const bonus = mode === 'bonus' ? 3 : sides - last.rawResult;
+      save({ ...last, id: 'luck_' + Date.now(), name: label, ...(mode === 'max' ? { rawResult: sides, firstResult: sides, secondaryResult: null, rollMode: 'normal' }
+        : { modifiers: [...(last.modifiers || []), { id: 'luck_bonus', value: 3, sourceName: 'Sorte', targetType: 'roll' }] }),
+        finalResult: last.finalResult + bonus, createdAt: new Date().toISOString() });
+      return;
+    }
+    requestRoll({ ...last, sides, name: label, origin: 'luck' }, record =>
+      save(mode === 'best' && last.finalResult > record.finalResult ? { ...last, id: record.id, name: label, createdAt: record.createdAt } : record));
   }
 
-  return <Panel title="Sorte" subtitle="Recurso raro de uso único"><div className="metricGrid"><Metric label="Nível ativo" value={luck} /><Metric label="Bônus pendente" value={character.resources?.pendingLuckBonus || 0} /></div><p className="muted">{luck === 0 ? 'Nenhum efeito de Sorte ativo.' : luck === 1 ? 'Repete uma rolagem; o segundo resultado é obrigatório.' : luck === 2 ? 'Adiciona +1 a uma rolagem antes da confirmação.' : 'Repete o dano de um único ataque; o segundo resultado é obrigatório.'}</p><div className="quickActions"><button className="primaryButton" disabled={!luck} onClick={consume}>Usar Sorte</button><button disabled={!luck} onClick={() => onChange({ ...character, resources: { ...character.resources, luck: 0, pendingLuckBonus: 0 } })}>Encerrar sessão</button></div></Panel>;
+  return <Panel title="Sorte" subtitle={last ? last.name + ' · ' + last.finalResult : 'Sem rolagem na ficha'}>
+    <Metric label="Nível ativo" value={luck} />
+    <div className="quickActions">
+      {luck === 1 && <button disabled={!last} onClick={() => consume('reroll')}>Rolar de novo</button>}
+      {luck === 2 && <><button disabled={!last} onClick={() => consume('best')}>Rolar e manter o maior</button><button disabled={!last} onClick={() => consume('bonus')}>Somar +3</button></>}
+      {luck === 3 && <button disabled={!last || (sides !== 20 && last.type !== 'damage')} onClick={() => consume('max')}>Maximizar d20 ou dano</button>}
+      <button disabled={!luck} onClick={() => onChange({ ...character, resources: { ...character.resources, luck: 0, pendingLuckBonus: 0 } })}>Encerrar sessão</button>
+    </div>
+  </Panel>;
 }
 
 function HumanityPanel({ character, classEntry, onChange, requestRoll, recordRoll }) {
@@ -662,7 +753,7 @@ function HumanityPanel({ character, classEntry, onChange, requestRoll, recordRol
     {hasFaithDamageBonus(character) && <p className="noticeText">Magias Divinas recebem +{faithDamageBonus(character)} de dano (5% da Divindade).</p>}
     {!status.playable && <p className="validationError">O personagem está injogável enquanto permanecer com Humanidade 0.</p>}
     <div className="humanityControls"><label>Quantidade<input type="number" min="1" max="100" value={amount} onChange={(event) => setAmount(event.target.value)} /></label><label>Motivo<input value={reason} onChange={(event) => setReason(event.target.value)} /></label></div>
-    <div className="quickActions"><button className="primaryButton" disabled={humanity <= 0} onClick={() => apply(-1)}>Gastar Humanidade</button><button disabled={humanity >= 100} onClick={() => apply(1)}>Restaurar</button><button disabled={status.difficulty === null} onClick={rollResistance}>Resistência Divina</button><button disabled={humanity >= 100} onClick={() => onChange(changeHumanity(character, 5, 'Recuperação ao fim do combate'))}>Fim do combate +5</button><button disabled={humanity >= 100} onClick={() => onChange(changeHumanity(character, 10, 'Recuperação após 5 turnos'))}>5 turnos +10</button><button disabled={humanity >= 100} onClick={() => onChange(changeHumanity(character, 100, 'Descanso completo'))}>Descanso completo</button></div>
+    <div className="quickActions"><button className="primaryButton" disabled={humanity <= 0} onClick={() => apply(-1)}>Gastar Humanidade</button><button disabled={humanity <= 1 || humanity >= 100} onClick={() => apply(1)}>Restaurar</button><button disabled={status.difficulty === null} onClick={rollResistance}>Resistência Divina</button><button disabled={humanity <= 1 || humanity >= 100} onClick={() => onChange(changeHumanity(character, 5, 'Recuperação ao fim do combate'))}>Fim do combate +5</button><button disabled={humanity <= 1 || humanity >= 100} onClick={() => onChange(changeHumanity(character, 10, 'Recuperação após 5 turnos'))}>5 turnos +10</button><button disabled={humanity <= 1 || humanity >= 100} onClick={() => onChange(changeHumanity(character, 100, 'Descanso completo'))}>Descanso completo</button></div>
     {!!character.humanityHistory?.length && <details className="xpHistory"><summary>Histórico de Humanidade</summary>{character.humanityHistory.slice(0, 20).map((entry) => <p key={entry.id}><b>{entry.reason}</b> · Humanidade {entry.humanityBefore} → {entry.humanityAfter} · Divindade {entry.divinityBefore} → {entry.divinityAfter}</p>)}</details>}
   </Panel>;
 }

@@ -59,8 +59,10 @@ class OfficialResourceRule {
     required this.id,
     required this.name,
     this.maximum,
+    this.initial,
   });
 
+  final int? initial;
   final String id;
   final String name;
   final OfficialFormula? maximum;

@@ -7,6 +7,9 @@ import 'attribute_calculator.dart';
 class OfficialFormulaCalculator {
   const OfficialFormulaCalculator();
 
+  // Round down after the complete sum, ignoring binary representation noise.
+  static int floorWeighted(num value) => (value + 1e-9).floor();
+
   int evaluate(
     OfficialFormula? formula,
     Character character, {
@@ -25,6 +28,6 @@ class OfficialFormulaCalculator {
           attributes.calculate(character, attribute, activeModifiers).total *
           term.value;
     }
-    return total.floor().clamp(0, 999999);
+    return floorWeighted(total).clamp(0, 999999);
   }
 }

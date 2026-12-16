@@ -372,10 +372,25 @@ export async function saveCharacterToDatabase(character, changedFields = [], own
       if (conflicts.length) throw revisionConflict(currentRevision, conflicts);
     }
 
-    const merged = mergeCharacterFields(currentRow?.data, character, fields);
+    let source;
+    if (options.duplicateOf !== undefined) {
+      if (currentRow || !ownerUserId || typeof options.duplicateOf !== 'string' || !options.duplicateOf) {
+        throw storeError('A cópia exige uma ficha de origem e um novo identificador.', 400);
+      }
+      const result = await client.query(
+        `SELECT data FROM characters
+         WHERE id = $1 AND owner_user_id = $2 AND deleted_at IS NULL FOR SHARE`,
+        [options.duplicateOf, ownerUserId],
+      );
+      source = result.rows[0]?.data;
+      if (!source) throw storeError('Ficha de origem não encontrada.', 404);
+    }
+    const merged = source
+      ? { ...source, id: character.id, name: `${source.name} (cópia)`, createdAt: new Date().toISOString(), syncRevision: 0 }
+      : mergeCharacterFields(currentRow?.data, character, fields);
     const nextRevision = currentRevision + 1;
     const prepared = options.prepare
-      ? await options.prepare(merged, { current: currentRow?.data || null, currentRevision, nextRevision })
+      ? await options.prepare(merged, { current: currentRow?.data || null, source, currentRevision, nextRevision })
       : merged;
     const persisted = { ...prepared, syncRevision: nextRevision };
     const visibility = normalizeVisibility(persisted.visibility);

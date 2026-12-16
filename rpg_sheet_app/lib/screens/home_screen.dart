@@ -132,11 +132,24 @@ class _HomeScreenState extends State<HomeScreen> {
     final copy = character.copyWith(
       id: newId('char'),
       name: '${character.name} (cópia)',
+      syncRevision: 0,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
-    await widget.repository.saveCharacter(copy);
-    if (mounted) setState(_reload);
+    try {
+      await widget.repository.saveCharacter(copy, duplicateOf: character.id);
+      if (mounted) setState(_reload);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Não foi possível duplicar a ficha. Sincronize e tente novamente.',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _delete(Character character) async {

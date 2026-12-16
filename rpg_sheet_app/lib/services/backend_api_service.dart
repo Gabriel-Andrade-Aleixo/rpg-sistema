@@ -250,10 +250,12 @@ class BackendApiService {
 
   Future<Character> saveCharacter(
     Character character, {
+    String? duplicateOf,
     int? baseRevision,
     List<String>? changedFields,
   }) async {
     final payload = <String, dynamic>{'character': character.toJson()};
+    if (duplicateOf != null) payload['duplicateOf'] = duplicateOf;
     if (baseRevision != null) payload['baseRevision'] = baseRevision;
     if (changedFields != null && changedFields.isNotEmpty) {
       payload['changedFields'] = changedFields;

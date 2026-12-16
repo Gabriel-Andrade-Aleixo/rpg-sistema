@@ -184,7 +184,7 @@ export function parseClass(entry) {
       proficiencies: metadata.proficiencies || [],
       resources: (metadata.resources || []).map((item) => item.name),
       manaFormula: metadataFormula(metadata.mana),
-      resourceFormulas: (metadata.resources || []).filter((item) => item.maximum).map((item) => ({ id: item.id, name: item.name, formula: metadataFormula(item.maximum) })),
+      resourceFormulas: (metadata.resources || []).filter((item) => item.maximum).map((item) => ({ id: item.id, name: item.name, initial: item.initial, formula: metadataFormula(item.maximum) })),
       unlocks: parseUnlocks(linesOf(entry.description)),
       modifiers: [],
       defenseFormula: metadataFormula(metadata.defense),
@@ -349,7 +349,10 @@ export function recalculateCharacter(character, catalog) {
   const permanentModifiers = Object.entries(character.permanentAttributeBonuses || {})
     .filter(([, value]) => Number(value) !== 0)
     .map(([targetId, value]) => ({ id: `permanent_${targetId}`, sourceId: character.id, sourceName: 'Progressão permanente', sourceType: 'experience', targetType: 'attribute', targetId, value: Number(value), operation: 'add', description: 'Bônus permanente obtido por conversão de XP.' }));
-  const progressionModifiers = classProgressionModifiers(classEntry, characterClass, character.level);
+  const startingValues = { ...character.attributes };
+  for (const item of [...race.modifiers, ...characterClass.modifiers]) {
+    if (item.targetType === 'attribute') startingValues[item.targetId] = Number(startingValues[item.targetId] || 0) + item.value;
+  }
   const conditionalRaceModifiers = (race.metadata?.conditionalRollBonuses || [])
     .filter((rule) => conditionIsActive(rule.condition, character.combatContext))
     .map((rule, index) => ({
@@ -364,7 +367,7 @@ export function recalculateCharacter(character, catalog) {
       description: 'Bônus racial ativo pelo contexto atual.',
     }));
   const racialChoice = race.metadata?.attributeChoice;
-  const startingClassModifiers = classProgressionModifiers(classEntry, characterClass, 1);
+  const startingClassModifiers = classProgressionModifiers(classEntry, characterClass, 1, startingValues);
   const racialChoiceModifiers = racialChoice
     && (racialChoice.allowed || []).includes(character.raceAttributeChoice)
     ? [{
@@ -374,9 +377,10 @@ export function recalculateCharacter(character, catalog) {
       sourceType: 'race_choice',
       targetType: 'attribute',
       targetId: character.raceAttributeChoice,
+      points: Number(racialChoice.amount || 0),
       value: attributePointBonus(
-        Number(character.attributes?.[character.raceAttributeChoice] || 0)
-          + [...race.modifiers, ...characterClass.modifiers, ...startingClassModifiers]
+        Number(startingValues[character.raceAttributeChoice] || 0)
+          + startingClassModifiers
             .filter((item) => item.targetType === 'attribute' && item.targetId === character.raceAttributeChoice)
             .reduce((sum, item) => sum + Number(item.value || 0), 0),
         Number(racialChoice.amount || 0),
@@ -385,12 +389,22 @@ export function recalculateCharacter(character, catalog) {
       description: 'Atributo escolhido na criação pela versatilidade racial.',
     }]
     : [];
+  const progressionModifiers = classProgressionModifiers(classEntry, characterClass, character.level, startingValues, racialChoiceModifiers[0]);
   const modifiers = [...race.modifiers, ...racialChoiceModifiers, ...conditionalRaceModifiers, ...characterClass.modifiers, ...progressionModifiers, ...permanentModifiers, ...equipmentModifiers];
   const nextResources = { ...(character.resources || {}) };
+  if (characterClass.metadata?.id === 'barbarian' && nextResources.rage) {
+    if (!character.combatContext?.inCombat || character.currentHp <= 0 || nextResources.dead) {
+      nextResources.rage = 0;
+    } else {
+      const bonus = Math.floor(5 * (character.maxHp - character.currentHp) / character.maxHp);
+      modifiers.push(modifier({ id: 'rage', name: 'Fúria' }, 'combat', 'attribute', 'strength', bonus));
+    }
+  }
   for (const resource of characterClass.resourceFormulas || []) {
     const maximum = evaluateFormula(resource.formula, character.attributes, modifiers);
     const maxKey = `${resource.id}Max`, currentKey = `${resource.id}Current`;
-    nextResources[currentKey] = nextResourceCurrent(nextResources[currentKey], nextResources[maxKey], maximum);
+    nextResources[currentKey] = nextResources[maxKey] == null && resource.initial != null
+      ? resource.initial : nextResourceCurrent(nextResources[currentKey], nextResources[maxKey], maximum);
     nextResources[maxKey] = maximum;
   }
   const manaFormula = characterClass.manaFormula || { base: 5, terms: [{ attribute: 'intelligence', weight: 1 }, { attribute: 'constitution', weight: .5 }] };
@@ -403,7 +417,7 @@ export function recalculateCharacter(character, catalog) {
     modifiers,
     proficiencies: unique([...race.proficiencies, ...characterClass.proficiencies, ...(character.manualProficiencies || [])]),
     abilities: unique([...race.abilities, ...characterClass.unlocks.filter((item) => item.level <= character.level).map((item) => item.name), ...(character.manualAbilities || [])]),
-    currentHp: clamp(character.currentHp, 0, character.maxHp),
+    currentHp: clamp(character.currentHp, nextResources.humanity === 0 ? -character.maxHp : 0, character.maxHp),
     maxMana: maximumMana,
     currentMana,
     resources: nextResources,
@@ -416,24 +430,28 @@ function conditionIsActive(condition, context = {}) {
   return false;
 }
 
-function classProgressionModifiers(entry, characterClass, level) {
-  const result = [];
+function classProgressionModifiers(entry, characterClass, level, startingValues, choice) {
+  const points = {};
   for (const range of characterClass.attributeProgression || []) {
     const attained = Math.max(0, Math.min(Number(level || 1), Number(range.to || 0)) - Number(range.from || 1) + 1);
     if (!attained) continue;
     for (const [targetId, value] of Object.entries(range.perLevel || {})) {
-      result.push(modifier(entry, 'class_level', 'attribute', targetId, Number(value) * attained));
+      points[targetId] = (points[targetId] || 0) + Number(value) * attained;
     }
   }
-  return result;
+  return Object.entries(points).map(([id, amount]) => {
+    const start = Number(startingValues[id] || 0);
+    const chosen = choice?.targetId === id ? choice : null;
+    const total = attributePointBonus(start, amount + (chosen?.points || 0));
+    const bonus = Math.round((total - (chosen?.value || 0)) * 10) / 10;
+    return { ...modifier(entry, 'class_level', 'attribute', id, bonus), points: amount };
+  });
 }
 
 function attributePointBonus(start, points) {
-  let value = start;
-  for (let index = 0; index < Math.max(0, Math.trunc(points)); index += 1) {
-    value += value < 5 ? 1 : value < 10 ? .5 : .2;
-  }
-  return value - start;
+  const first = Math.min(points, Math.max(0, 5 - start));
+  const second = Math.min(points - first, Math.max(0, 10 - start - first) * 2);
+  return (first * 10 + second * 5 + (points - first - second) * 2) / 10;
 }
 
 function nextResourceCurrent(current, oldMaximum, newMaximum) {
@@ -442,10 +460,15 @@ function nextResourceCurrent(current, oldMaximum, newMaximum) {
   return clamp(value, 0, newMaximum);
 }
 
+// Correct binary floating point error only after summing the weighted attributes.
+function floorWeighted(value) {
+  return Math.floor(value + 1e-9);
+}
+
 function evaluateFormula(formula, baseAttributes, modifiers) {
-  return Math.max(0, Math.floor(formula.base + formula.terms.reduce((sum, term) => {
+  return Math.max(0, floorWeighted(formula.base + formula.terms.reduce((sum, term) => {
     const breakdown = { base: Number(baseAttributes?.[term.attribute] || 0), bonus: modifiers.filter((item) => item.targetType === 'attribute' && item.targetId === term.attribute).reduce((value, item) => value + Number(item.value || 0), 0) };
-    return sum + Math.floor(breakdown.base + breakdown.bonus) * term.weight;
+    return sum + Math.min(20, Math.floor(breakdown.base + breakdown.bonus)) * term.weight;
   }, 0)));
 }
 
@@ -523,7 +546,7 @@ export function attributeBreakdown(character, attributeId) {
 export function skillValue(character, parsedSkill) {
   const weighted = parsedSkill.terms.reduce((sum, term) => sum + attributeBreakdown(character, term.attribute).total * term.weight, 0);
   const catalogBonus = (character.modifiers || []).filter((item) => item.targetType === 'skill' && normalize(item.targetId) === normalize(parsedSkill.entry.name)).reduce((sum, item) => sum + Number(item.value || 0), 0);
-  const calculated = Math.floor(weighted) + catalogBonus + Number(character.skillBonuses?.[parsedSkill.entry.id] || 0);
+  const calculated = floorWeighted(weighted) + catalogBonus + Number(character.skillBonuses?.[parsedSkill.entry.id] || 0);
   const minimum = (character.modifiers || []).filter((item) => item.targetType === 'skillMinimum' && normalize(item.targetId) === normalize(parsedSkill.entry.name)).reduce((value, item) => Math.max(value, Number(item.value || 0)), 0);
   return Math.max(calculated, minimum);
 }
@@ -545,7 +568,7 @@ export function defenseValue(character, classEntry = null) {
   if (classFormula) return evaluateRuleFormula(classFormula, character) + equipment;
   const dexterity = attributeBreakdown(character, 'dexterity').total;
   const constitution = attributeBreakdown(character, 'constitution').total;
-  return Math.floor(dexterity * .7 + constitution * .3) + equipment;
+  return floorWeighted(dexterity * .7 + constitution * .3) + equipment;
 }
 
 export function activeDefenseFormula(character, classEntry = null) {
@@ -625,7 +648,7 @@ export function rollFormula(roll) {
 
 function parseUnlocks(lines) {
   return lines.flatMap((line, index) => {
-    const match = line.match(/(?:n[ií]vel|lvl)\s*(\d+)\s*[-:–]?\s*(.*)/i);
+    const match = line.match(/^[#*\s]*(?:n[ií]vel|lvl)\s*(\d+)\s*[-:–—]\s*(.*)/i);
     if (!match || !match[2]?.replace(/^[#*\s]+|[#*\s]+$/g, '')) return [];
     return [{ level: Number(match[1]), name: match[2].replace(/^[#*\s]+|[#*\s]+$/g, ''), description: lines[index + 1] || '' }];
   });

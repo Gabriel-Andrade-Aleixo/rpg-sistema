@@ -32,20 +32,30 @@ class CharacterRecalculationService {
     );
     final race = _parser.parseRace(raceEntry, normalizedCharacter.raceVariant);
     final characterClass = _parser.parseClass(classEntry);
+    final raging =
+        characterClass.mechanics['id'] == 'barbarian' &&
+        character.combatContext['inCombat'] == true &&
+        character.currentHp > 0 &&
+        character.currentHp <= character.maxHp &&
+        character.resources['dead'] != 1 &&
+        character.resources['rage'] == 1;
+    final choice = _raceChoiceModifiers(
+      normalizedCharacter,
+      race,
+      classEntry,
+      characterClass,
+    );
     final modifiers = [
       ...race.modifiers,
-      ..._raceChoiceModifiers(
-        normalizedCharacter,
-        race,
-        classEntry,
-        characterClass,
-      ),
+      ...choice,
       ..._conditionalRaceModifiers(normalizedCharacter, race),
       ...characterClass.modifiers,
       ..._classProgressionModifiers(
         normalizedCharacter,
         classEntry,
         characterClass,
+        race,
+        choice.firstOrNull,
       ),
       ...normalizedCharacter.permanentAttributeBonuses.entries
           .where((entry) => entry.value != 0)
@@ -62,6 +72,16 @@ class CharacterRecalculationService {
             ),
           ),
       ..._equipment.modifiers(normalizedCharacter, catalog),
+      if (raging)
+        Modifier(
+          id: 'rage',
+          sourceId: classEntry.id,
+          sourceName: 'Fúria',
+          sourceType: 'combat',
+          targetType: 'attribute',
+          targetId: 'strength',
+          value: 5 * (character.maxHp - character.currentHp) ~/ character.maxHp,
+        ),
     ];
     final manaFormula =
         characterClass.manaFormula ??
@@ -83,6 +103,7 @@ class CharacterRecalculationService {
       maximumMana,
     );
     final resources = Map<String, int>.of(normalizedCharacter.resources);
+    if (!raging) resources.remove('rage');
     for (final resource in characterClass.resourceRules) {
       final maximum = _formulas.evaluate(
         resource.maximum,
@@ -91,11 +112,14 @@ class CharacterRecalculationService {
       );
       final maxKey = '${resource.id}Max';
       final currentKey = '${resource.id}Current';
-      resources[currentKey] = _nextCurrent(
-        resources[currentKey] ?? 0,
-        resources[maxKey] ?? 0,
-        maximum,
-      );
+      resources[currentKey] =
+          resources[maxKey] == null && resource.initial != null
+          ? resource.initial!
+          : _nextCurrent(
+              resources[currentKey] ?? 0,
+              resources[maxKey] ?? 0,
+              maximum,
+            );
       resources[maxKey] = maximum;
     }
     return normalizedCharacter.copyWith(
@@ -111,7 +135,7 @@ class CharacterRecalculationService {
         characterClass,
       ),
       currentHp: normalizedCharacter.currentHp.clamp(
-        0,
+        resources['humanity'] == 0 ? -normalizedCharacter.maxHp : 0,
         normalizedCharacter.maxHp,
       ),
       maxMana: maximumMana,
@@ -177,10 +201,20 @@ class CharacterRecalculationService {
       character.copyWith(level: 1),
       classEntry,
       characterClass,
+      race,
+      null,
     );
-    final startingValue = (character.attributes[attribute] ?? 0) +
-        [...race.modifiers, ...characterClass.modifiers, ...startingClassModifiers]
-            .where((item) => item.targetType == 'attribute' && item.targetId == selected)
+    final startingValue =
+        (character.attributes[attribute] ?? 0) +
+        [
+              ...race.modifiers,
+              ...characterClass.modifiers,
+              ...startingClassModifiers,
+            ]
+            .where(
+              (item) =>
+                  item.targetType == 'attribute' && item.targetId == selected,
+            )
             .fold<num>(0, (sum, item) => sum + item.value);
     return [
       Modifier(
@@ -203,8 +237,10 @@ class CharacterRecalculationService {
     Character character,
     CatalogEntry classEntry,
     OfficialCharacterClass characterClass,
+    OfficialRace race,
+    Modifier? choice,
   ) {
-    final result = <Modifier>[];
+    final points = <String, num>{};
     for (final range in characterClass.attributeProgression) {
       final attained =
           (character.level.clamp(range.from, range.to) - range.from + 1).clamp(
@@ -213,22 +249,37 @@ class CharacterRecalculationService {
           );
       if (character.level < range.from) continue;
       for (final grant in range.perLevel.entries) {
-        result.add(
-          Modifier(
-            id: '${classEntry.id}_level_${range.from}_${grant.key}',
-            sourceId: classEntry.id,
-            sourceName: '${classEntry.name} · níveis ${range.from}-${range.to}',
-            sourceType: 'class_level',
-            targetType: 'attribute',
-            targetId: grant.key,
-            value: grant.value * attained,
-            description:
-                'Progressão automática definida no cadastro da classe.',
-          ),
-        );
+        if (!AttributeId.values.any((id) => id.name == grant.key)) continue;
+        points[grant.key] = (points[grant.key] ?? 0) + grant.value * attained;
       }
     }
-    return result;
+    return points.entries.map((grant) {
+      final attribute = AttributeId.values.byName(grant.key);
+      final start =
+          (character.attributes[attribute] ?? 0) +
+          [...race.modifiers, ...characterClass.modifiers]
+              .where(
+                (item) =>
+                    item.targetType == 'attribute' &&
+                    item.targetId == grant.key,
+              )
+              .fold<num>(0, (sum, item) => sum + item.value);
+      final chosen = choice?.targetId == grant.key ? choice : null;
+      final extra = chosen == null
+          ? 0
+          : (race.mechanics['attributeChoice']['amount'] as num?) ?? 0;
+      final total = AttributeCalculator.pointBonus(start, grant.value + extra);
+      return Modifier(
+        id: '${classEntry.id}_level_${grant.key}',
+        sourceId: classEntry.id,
+        sourceName: '${classEntry.name} · ${grant.value.toInt()} pt',
+        sourceType: 'class_level',
+        targetType: 'attribute',
+        targetId: grant.key,
+        value: ((total - (chosen?.value ?? 0)) * 10).round() / 10,
+        description: 'Pontos de classe convertidos pelo custo progressivo.',
+      );
+    }).toList();
   }
 
   int _nextCurrent(int current, int oldMaximum, int newMaximum) {

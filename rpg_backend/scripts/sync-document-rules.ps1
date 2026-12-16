@@ -1,5 +1,6 @@
 param(
-  [string]$DocumentPath = (Join-Path $PSScriptRoot '..\..\RPG SISTEMA V0.4.docx')
+  [string]$DocumentPath = (Join-Path $PSScriptRoot '..\..\RPG SISTEMA V0.5.2 Beta (N oficial).docx'),
+  [switch]$ExportOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,10 @@ function Section-Description([string]$Name, [string[]]$Lines) {
 }
 
 function Upsert-Entry([string]$Category, [string]$Name, [string]$Description) {
+  if ($ExportOnly) {
+    if ($Category -ne 'Racas') { $export[$Category][$Name] = $Description.Split("`n") }
+    return
+  }
   $payload = @{
     category = $Category
     name = $Name
@@ -76,8 +81,9 @@ function Upsert-Entry([string]$Category, [string]$Name, [string]$Description) {
   if ($LASTEXITCODE -ne 0) { throw "Falha ao sincronizar $Name no Postgres." }
 }
 
-Import-DotEnv (Join-Path $PSScriptRoot '..\.env')
-if (-not $env:DATABASE_URL -and -not $env:POSTGRES_URL) {
+$export = [ordered]@{ Classes = [ordered]@{}; Sistema = [ordered]@{} }
+if (-not $ExportOnly) { Import-DotEnv (Join-Path $PSScriptRoot '..\.env') }
+if (-not $ExportOnly -and -not $env:DATABASE_URL -and -not $env:POSTGRES_URL) {
   throw 'DATABASE_URL precisa estar configurada.'
 }
 
@@ -87,7 +93,7 @@ $sections = @(
   @{ Source = 'Bárbaro'; Card = 'Bárbaro' },
   @{ Source = 'Mago'; Card = 'Mago' },
   @{ Source = 'Arqueiro Espectral (Subclasse de Ranger)'; Card = 'Arqueiro Espectral' },
-  @{ Source = 'Maestro Tático (Subclasse de Bardo)'; Card = 'Maestro Tático' },
+  @{ Source = 'BARDO — MAESTRO TÁTICO'; Card = 'Maestro Tático' },
   @{ Source = 'CLÉRIGO'; Card = 'Clérigo' },
   @{ Source = 'PALADINO'; Card = 'Paladino' },
   @{ Source = 'LADINO'; Card = 'Ladino' },
@@ -97,8 +103,9 @@ $sections = @(
   @{ Source = 'Espadachim'; Card = 'Espadachim' }
 )
 
+$start = Find-Line $lines 'Classes'
 for ($index = 0; $index -lt $sections.Count; $index++) {
-  $start = Find-Line $lines $sections[$index].Source
+  $start = Find-Line $lines $sections[$index].Source $start
   $end = if ($index -lt $sections.Count - 1) {
     Find-Line $lines $sections[$index + 1].Source ($start + 1)
   } else {
@@ -113,6 +120,17 @@ $techniquesEnd = Find-Line $lines 'Raças' ($techniquesStart + 1)
 $techniquesLines = $lines[$techniquesStart..($techniquesEnd - 1)]
 Upsert-Entry 'Sistema' 'Técnicas de Combate Geral' (Section-Description 'Técnicas de Combate Geral' $techniquesLines)
 
+foreach ($section in @(
+  @('SISTEMA DE SORTE', 'SISTEMA DE PERÍCIAS', 'Sorte'),
+  @('Sistema de Magias', 'MAGIA DIVINA', 'Sistema de Magias'),
+  @('MAGIA DIVINA', 'MAGIA DEMONÍACA', 'Humanidade e Divindade'),
+  @('SISTEMA DE TURNOS E RODADAS', 'Bárbaro', 'Turnos e Rodadas')
+)) {
+  $start = Find-Line $lines $section[0]
+  $end = Find-Line $lines $section[1] ($start + 1)
+  Upsert-Entry 'Sistema' $section[2] (Section-Description $section[2] $lines[$start..($end - 1)])
+}
+
 $raceSections = @(
   @{ Source = 'Thri-kreen'; Card = 'Thri-kreen' },
   @{ Source = 'Vedalken'; Card = 'Vedalken' },
@@ -123,7 +141,7 @@ $raceSections = @(
 )
 
 for ($index = 0; $index -lt $raceSections.Count; $index++) {
-  $start = Find-Line $lines $raceSections[$index].Source
+  $start = Find-Line $lines $raceSections[$index].Source $techniquesEnd
   $end = if ($index -lt $raceSections.Count - 1) {
     Find-Line $lines $raceSections[$index + 1].Source ($start + 1)
   } else {
@@ -138,4 +156,8 @@ $corruptionEnd = Find-Line $lines 'Classes' ($corruptionStart + 1)
 $corruptionLines = $lines[$corruptionStart..($corruptionEnd - 1)]
 Upsert-Entry 'Sistema' 'Corrupção e Magia Demoníaca' (Section-Description 'Corrupção e Magia Demoníaca' $corruptionLines)
 
-Write-Host 'Textos de classes, raças, Técnicas de Combate e Corrupção sincronizados. Execute npm run sync:rules para publicar os metadados calculáveis.'
+if ($ExportOnly) {
+  $export | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $PSScriptRoot '../data/document-rules.json') -Encoding utf8NoBOM
+} else {
+  Write-Host 'Textos sincronizados. Execute npm run sync:rules para publicar os metadados calculáveis.'
+}

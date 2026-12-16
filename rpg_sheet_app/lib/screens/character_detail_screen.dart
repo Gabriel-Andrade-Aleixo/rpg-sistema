@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
+import '../core/theme/app_theme.dart';
 import '../domain/calculators/attribute_calculator.dart';
 import '../domain/calculators/combat_calculator.dart';
 import '../domain/calculators/skill_calculator.dart';
@@ -63,6 +64,8 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
   final _recalculation = CharacterRecalculationService();
   late Character _character;
   int _tabIndex = 0;
+  int _arrowSides = 4;
+  int get _arrowCost => ClassActionService.arrowCosts[_arrowSides]!;
   AttributeId _swordsmanAttackAttribute = AttributeId.dexterity;
   bool _swordsmanSpecializedSword = false;
   bool _swordsmanAreaAttack = false;
@@ -109,7 +112,14 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     body: _tabBody(),
     bottomNavigationBar: NavigationBar(
       selectedIndex: _tabIndex,
-      labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
+      labelBehavior:
+          MediaQuery.sizeOf(context).width >= 375 &&
+              MediaQuery.textScalerOf(context).scale(11) <= 12
+          ? NavigationDestinationLabelBehavior.alwaysShow
+          : NavigationDestinationLabelBehavior.onlyShowSelected,
+      labelTextStyle: const WidgetStatePropertyAll(
+        TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+      ),
       onDestinationSelected: (value) => setState(() => _tabIndex = value),
       destinations: const [
         NavigationDestination(
@@ -159,6 +169,26 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         ),
       ],
       1 => <Widget>[
+        if (normalizeCatalogText(_class?.name ?? '') == 'barbaro')
+          SwitchListTile(
+            title: const Text('Fúria'),
+            subtitle: Text(
+              'Força e dano físico +${_character.modifiers.where((item) => item.id == 'rage').firstOrNull?.value ?? 0}',
+            ),
+            value: _character.resources['rage'] == 1,
+            onChanged:
+                _character.combatContext['inCombat'] == true &&
+                    _character.currentHp > 0
+                ? (active) => _persist(
+                    _character.copyWith(
+                      resources: {
+                        ..._character.resources,
+                        'rage': active ? 1 : 0,
+                      },
+                    ),
+                  )
+                : null,
+          ),
         if (normalizeCatalogText(_class?.name ?? '') == 'arqueiro espectral')
           SectionCard(title: 'Flecha Mágica', child: _infusionSection()),
         if (normalizeCatalogText(_class?.name ?? '') == 'espadachim')
@@ -259,6 +289,19 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
           ),
         ),
         SectionCard(
+          title: 'Regras da mesa · V0.5.2 Beta',
+          child: Column(
+            children: [
+              for (final entry in widget.catalog.entriesFor('sistema'))
+                ExpansionTile(
+                  key: PageStorageKey('rule_${entry.id}'),
+                  title: Text(entry.name),
+                  children: [Text(entry.displayDescription)],
+                ),
+            ],
+          ),
+        ),
+        SectionCard(
           title: 'Anotações',
           child: Text(
             _character.notes.isEmpty
@@ -269,7 +312,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
       ],
     };
     return ListView(
-      key: PageStorageKey('character_tab_$_tabIndex'),
+      key: PageStorageKey('character_${_character.id}_tab_$_tabIndex'),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: [
         _header(),
@@ -297,6 +340,13 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final compact = constraints.maxWidth < 520;
+          final parsed = _class == null ? null : _parser.parseClass(_class!);
+          final formula =
+              _character.combatContext['enemyWithinTwoMeters'] == true
+              ? parsed?.conditionalDefenseFormula ?? parsed?.defenseFormula
+              : parsed?.defenseFormula;
+          final armor = _combat.armorClass(_character, formula);
+          final xpCost = _experience.classXpRequired(_character.level);
           final identity = Row(
             children: [
               ClipRRect(
@@ -314,7 +364,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'FICHA ATIVA',
+                      'CA $armor · ${_character.classXp}/$xpCost XP',
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
                         color: Theme.of(context).colorScheme.secondary,
                         fontWeight: FontWeight.w800,
@@ -323,7 +373,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
                     const SizedBox(height: 3),
                     Text(
                       _character.name,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
@@ -345,7 +395,9 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             label: Text(
               _character.level >= 10
                   ? 'Registrar XP / Excelência'
-                  : 'Subir de nível',
+                  : _character.classXp >= xpCost
+                  ? 'Subir de nível'
+                  : 'Registrar XP',
             ),
           );
           if (compact) {
@@ -370,7 +422,21 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     title: 'Vida e recursos',
     child: Column(
       children: [
-        _healthControl(),
+        if (_humanity.humanity(_character) == 0)
+          _manifestationControl()
+        else
+          _healthControl(),
+        if (_character.resources['unconscious'] == 1) ...[
+          const Text('Inconsciente'),
+          TextButton(
+            onPressed: () => _persist(
+              _character.copyWith(
+                resources: {..._character.resources, 'unconscious': 0},
+              ),
+            ),
+            child: const Text('Concluir descanso curto'),
+          ),
+        ],
         const SizedBox(height: 16),
         _resourceControl(
           'Mana',
@@ -398,13 +464,85 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             },
           ),
         ],
-        if (_character.currentHp == 0) ...[
+        if (_character.currentHp == 0 &&
+            _humanity.humanity(_character) > 0) ...[
           const SizedBox(height: 16),
           _deathSaveControls(),
         ],
       ],
     ),
   );
+
+  Widget _manifestationControl() {
+    final hp = _character.currentHp;
+    final maximum = _character.maxHp;
+    final resources = _character.resources;
+    if (resources['dead'] == 1 || hp <= -maximum) {
+      return Text('Morte definitiva · $hp HP');
+    }
+    final bonus = 2 * (resources['recoveryFailures'] ?? 0);
+    Widget action(String label, ManifestationAction kind) => OutlinedButton(
+      onPressed: () async {
+        final die = kind != ManifestationAction.damage;
+        final value = await showDialog<int>(
+          context: context,
+          builder: (context) {
+            int amount = 0;
+            return StatefulBuilder(
+              builder: (context, update) => AlertDialog(
+                title: Text(label),
+                content: TextField(
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: die ? 'Resultado do d20' : 'Dano divino',
+                  ),
+                  onChanged: (text) =>
+                      update(() => amount = int.tryParse(text) ?? 0),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: amount > 0 && (!die || amount <= 20)
+                        ? () => Navigator.pop(context, amount)
+                        : null,
+                    child: const Text('Aplicar'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+        if (mounted && value != null) {
+          await _persist(_humanity.applyManifestation(_character, kind, value));
+        }
+      },
+      child: Text(label),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Manifestação Divina Total · $hp / $maximum HP'),
+        Text(
+          'Deterioração: 1d20 + $bonus · Recuperação: CD ${_humanity.recoveryDifficulty(_character)} · Limite: ${-maximum} HP',
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            if (resources['recoveryReady'] == 1)
+              action('Testar recuperação', ManifestationAction.self)
+            else
+              action('Deterioração do turno', ManifestationAction.turn),
+            if (hp <= 0) action('Testar auxílio', ManifestationAction.ally),
+            action('Aplicar dano divino', ManifestationAction.damage),
+          ],
+        ),
+      ],
+    );
+  }
 
   Widget _healthControl() {
     final maximum = _character.maxHp.clamp(0, 999999);
@@ -416,7 +554,10 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         .whereType<Map>()
         .where((rule) => rule['type']?.toString() == 'physical')
         .fold<int>(
-          0,
+          normalizeCatalogText(_class?.name ?? '') == 'barbaro' &&
+                  _character.level >= 4
+              ? 2
+              : 0,
           (total, rule) => total + ((rule['value'] as num?)?.toInt() ?? 0),
         );
     final healingCap = (mechanics['healingCapPercent'] as num?)?.toInt() ?? 100;
@@ -484,6 +625,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: damageType,
                 decoration: const InputDecoration(labelText: 'Tipo de dano'),
                 items: const [
@@ -525,23 +667,39 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     var target = _character.currentHp;
     if (operation.startsWith('damage:')) {
       final physical = operation == 'damage:physical';
-      target -= (value - (physical ? reduction : 0)).clamp(0, value);
+      final vulnerable =
+          _character.resources['rage'] == 1 &&
+          (operation == 'damage:magical' || target * 5 < maximum);
+      final damage = vulnerable ? value * 3 ~/ 2 : value;
+      target -= (damage - (physical ? reduction : 0)).clamp(0, damage);
     } else if (operation == 'rest') {
       target = maximum;
     } else {
       final cap = (maximum * healingCap / 100).floor();
-      target = (target + value).clamp(0, cap);
+      if (target < cap) target = (target + value).clamp(0, cap);
     }
+    final before = operation == 'rest'
+        ? _character.copyWith(
+            resources: {..._character.resources, 'unconscious': 0},
+          )
+        : _character;
+    final next = _deathSaves.changeHitPoints(before, target.clamp(0, maximum));
     await _persist(
-      _deathSaves.changeHitPoints(_character, target.clamp(0, maximum)),
+      next.currentHp < _character.currentHp &&
+              normalizeCatalogText(_class?.name ?? '') == 'arqueiro espectral'
+          ? _classActions.advanceSpectralTurn(next, tookDamage: true)
+          : next,
     );
   }
 
   Widget _techniqueSection() {
     final characterClass = _class == null ? null : _parser.parseClass(_class!);
     if (!_techniques.canLearn(characterClass)) {
-      return const Text(
-        'A regra permite técnicas para classes que lutam sem Mana ou utilizam armas. Esta classe não atende aos critérios estruturados atuais.',
+      final active = _character.combatContext['inCombat'] == true;
+      return OutlinedButton(
+        onPressed: () =>
+            _persist(_techniques.setCombatState(_character, !active)),
+        child: Text(active ? 'Encerrar combate' : 'Iniciar combate'),
       );
     }
     final inCombat = _character.combatContext['inCombat'] == true;
@@ -800,6 +958,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
                     ),
                   ),
                   DropdownButtonFormField<String>(
+                    isExpanded: true,
                     initialValue: costType,
                     decoration: const InputDecoration(
                       labelText: 'Limite de uso',
@@ -1069,6 +1228,11 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         ),
         LinearProgressIndicator(
           value: safeMax == 0 ? 0 : safeCurrent / safeMax,
+          color: label == 'Mana'
+              ? (Theme.of(context).brightness == Brightness.dark
+                    ? AppColors.mana
+                    : AppColors.lightMana)
+              : null,
           minHeight: 8,
         ),
       ],
@@ -1159,12 +1323,24 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     );
   }
 
+  Widget _arrowPower() => DropdownButtonFormField<int>(
+    isExpanded: true,
+    initialValue: _arrowSides,
+    decoration: const InputDecoration(labelText: 'Manifestação'),
+    items: [
+      for (final entry in ClassActionService.arrowCosts.entries)
+        DropdownMenuItem(
+          value: entry.key,
+          child: Text('2d${entry.key} · ${entry.value} PM'),
+        ),
+    ],
+    onChanged: (value) => setState(() => _arrowSides = value ?? 4),
+  );
+
   Widget _infusionSection() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text(
-        'A Flecha Mágica causa 2d4 de dano. As infusões abaixo aprimoram esse único disparo e aplicam Cadência, Mana e Foco.',
-      ),
+      _arrowPower(),
       const SizedBox(height: 10),
       Wrap(
         spacing: 8,
@@ -1197,7 +1373,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
           child: ListTile(
             title: Text('Infusão: ${infusion.name}'),
             subtitle: Text(
-              '${infusion.effect}\n${_infusionDamageLabel(infusion)}\n${_infusionManaCost(infusion)} PM · ${infusion.focusCost} Foco',
+              '${infusion.effect}\n${_infusionDamageLabel(infusion)}\n${_infusionManaCost(infusion)} PM no total',
             ),
             isThreeLine: true,
             trailing: FilledButton(
@@ -1216,7 +1392,8 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
       type: 'Espectral',
       topic: 'Flecha Mágica',
       description:
-          'Disparo mágico básico do Arqueiro Espectral. Role 2d4 para determinar o dano.',
+          'Manifestação: 1 PM para 2d4, 3 PM para 2d6 ou 6 PM para 2d8.',
+      manaCost: 1,
       damage: '2d4',
       range: 'Alcance do arco',
       actionType: 'spectral_arrow',
@@ -1234,8 +1411,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         focusCost: infusion.focusCost,
         damage: switch (infusion.id) {
           'impact' => '2d4 +1; com 3 Cadência, 2d4 +2',
-          'piercing' => '2d4 +1',
-          'spectral' => '2d4; no erro, 40% do total',
+          'spectral' => '2d4; até 2 ataques encadeados',
           _ => '2d4',
         },
         range: 'Alcance do arco',
@@ -1324,9 +1500,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Flecha Mágica: 2d4 de dano. Precisão, Impacto, Perfurante, Cinética e Espectral são infusões mágicas que aprimoram esse mesmo disparo.',
-                ),
+                _arrowPower(),
                 if (availableClassSpells.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Wrap(
@@ -1379,6 +1553,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             Card(
               margin: const EdgeInsets.only(bottom: 10),
               child: ExpansionTile(
+                key: PageStorageKey('spell_topic_$topic'),
                 initiallyExpanded: true,
                 title: Text(topic),
                 subtitle: Text('${grouped[topic]!.length} magia(s)'),
@@ -1389,6 +1564,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             ),
         if (_character.actionHistory.isNotEmpty)
           ExpansionTile(
+            key: const PageStorageKey('Histórico de uso'),
             tilePadding: EdgeInsets.zero,
             title: const Text('Histórico de uso'),
             children: [
@@ -1405,72 +1581,94 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     );
   }
 
-  Widget _spellTile(CharacterSpell spell) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(7),
-          child: RpgImage(
-            url: spell.imageUrl,
-            width: 56,
-            height: 56,
-            icon: Icons.auto_awesome_outlined,
+  Widget _spellTile(CharacterSpell spell) {
+    if (spell.actionType.startsWith('spectral_')) {
+      final preset = _spectralSpellPresets
+          .where((item) => item.actionId == spell.actionId)
+          .firstOrNull;
+      if (preset != null) {
+        spell = CharacterSpell.fromJson({
+          ...spell.toJson(),
+          'description': preset.description,
+          'focusCost': 0,
+          'manaCost': preset.manaCost,
+          'damage': preset.damage.replaceAll('2d4', '2d$_arrowSides'),
+        });
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(7),
+            child: RpgImage(
+              url: spell.imageUrl,
+              width: 56,
+              height: 56,
+              icon: Icons.auto_awesome_outlined,
+            ),
           ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(spell.name, style: Theme.of(context).textTheme.titleSmall),
-              Text(
-                '${spell.type}${spell.degree > 0 ? ' · Grau ${spell.degree}' : ''} · ${_spellManaCost(spell)} PM${spell.focusCost > 0 ? ' · ${spell.focusCost} Foco' : ''}${spell.humanityCost > 0 ? ' · ${spell.humanityCost} HM' : ''}',
-              ),
-              Text(
-                spell.mastered
-                    ? 'Estável após 3 sucessos'
-                    : '${spell.successfulUses}/3 usos bem-sucedidos',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              if (spell.damage.isNotEmpty)
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(spell.name, style: Theme.of(context).textTheme.titleSmall),
                 Text(
-                  'Dano/Efeito: ${spell.damage}${_corruption.isDemonicSpell(spell) && _corruption.damageBonus(_character) > 0 ? ' · +${_corruption.damageBonus(_character)} pela Corrupção' : ''}',
+                  '${spell.type}${spell.degree > 0 ? ' · Grau ${spell.degree}' : ''} · ${_spellManaCost(spell)} PM${spell.focusCost > 0 ? ' · ${spell.focusCost} Foco' : ''}${spell.humanityCost > 0 && !(spell.type == 'Divina' && _humanity.humanity(_character) <= 10) ? ' · ${spell.humanityCost} HM' : ''}',
                 ),
-              if (spell.range.isNotEmpty) Text('Alcance: ${spell.range}'),
-              if (spell.description.isNotEmpty) Text(spell.description),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 7,
-                runSpacing: 7,
-                children: [
-                  FilledButton(
-                    onPressed: () => _castSpell(spell, true),
-                    child: const Text('Usar'),
+                Text(
+                  spell.mastered
+                      ? 'Estável após 3 sucessos'
+                      : '${spell.successfulUses}/3 usos bem-sucedidos',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (spell.damage.isNotEmpty)
+                  Text(
+                    'Dano/Efeito: ${spell.damage}${_corruption.isDemonicSpell(spell) && _corruption.damageBonus(_character) > 0 ? ' · +${_corruption.damageBonus(_character)} pela Corrupção' : ''}',
                   ),
-                  OutlinedButton(
-                    onPressed: () => _castSpell(spell, false),
-                    child: const Text('Falha'),
-                  ),
-                  IconButton.outlined(
-                    tooltip: 'Organizar tópico',
-                    onPressed: () => _editSpellTopic(spell),
-                    icon: const Icon(Icons.drive_file_move_outline),
-                  ),
-                  IconButton.outlined(
-                    tooltip: 'Remover magia',
-                    onPressed: () => _removeSpell(spell),
-                    icon: const Icon(Icons.delete_outline),
-                  ),
-                ],
-              ),
-            ],
+                if (spell.range.isNotEmpty) Text('Alcance: ${spell.range}'),
+                if (spell.description.isNotEmpty) Text(spell.description),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 7,
+                  runSpacing: 7,
+                  children: [
+                    FilledButton(
+                      onPressed: () => _castSpell(spell, true),
+                      child: const Text('Usar'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => _castSpell(spell, false),
+                      child: const Text('Falha'),
+                    ),
+                    if (!spell.actionType.startsWith('spectral_'))
+                      OutlinedButton(
+                        onPressed: () =>
+                            _castSpell(spell, false, criticalFailure: true),
+                        child: const Text('Falha crítica'),
+                      ),
+                    IconButton.outlined(
+                      tooltip: 'Organizar tópico',
+                      onPressed: () => _editSpellTopic(spell),
+                      icon: const Icon(Icons.drive_file_move_outline),
+                    ),
+                    IconButton.outlined(
+                      tooltip: 'Remover magia',
+                      onPressed: () => _removeSpell(spell),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   // Kept while old saves are migrated through the same casting helpers.
   // ignore: unused_element
@@ -1574,6 +1772,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             ),
         if (_character.actionHistory.isNotEmpty)
           ExpansionTile(
+            key: const PageStorageKey('Histórico de ações'),
             tilePadding: EdgeInsets.zero,
             title: const Text('Histórico de ações'),
             children: [
@@ -1593,24 +1792,29 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
 
   int _infusionManaCost(SpectralInfusion infusion) {
     final cadence = _character.resources['cadenciaCurrent'] ?? 0;
-    return _classActions.infusionManaCost(infusion, cadence, 1);
+    return _arrowCost + _classActions.infusionManaCost(infusion, cadence, 1);
   }
 
   String _infusionDamageLabel(SpectralInfusion infusion) =>
       switch (infusion.id) {
-        'impact' => 'Dano: 2d4 +1; +2 com 3 Cadência',
-        'piercing' => 'Dano: 2d4 +1',
-        'spectral' => 'Dano: 2d4; no acerto, até 2 ataques encadeados',
-        _ => 'Dano: 2d4',
+        'impact' => 'Dano: 2d$_arrowSides +1; +2 com 3 Cadência',
+        'spectral' =>
+          'Dano: 2d$_arrowSides; no acerto, até 2 ataques encadeados',
+        _ => 'Dano: 2d$_arrowSides',
       };
 
-  Future<void> _useInfusion(SpectralInfusion infusion) async {
+  Future<void> _useInfusion(
+    SpectralInfusion infusion, {
+    bool successful = true,
+    String spellId = '',
+  }) async {
     final baseDamage = TextEditingController(text: '2');
     final attacks = TextEditingController(text: '1');
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Aplicar Infusão ${infusion.name}'),
+        title: Text('Infusão: ${infusion.name}'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1618,18 +1822,30 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               controller: baseDamage,
               autofocus: true,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Resultado dos 2d4 da Flecha Mágica',
+              decoration: InputDecoration(
+                labelText: 'Resultado dos 2d$_arrowSides',
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: attacks,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Ataques realizados no turno',
-                helperText: '3 ou mais ataques aumentam o custo em 1 PM.',
-              ),
+              decoration: const InputDecoration(labelText: 'Ataques no turno'),
+            ),
+            const SizedBox(height: 12),
+            ValueListenableBuilder(
+              valueListenable: attacks,
+              builder: (context, value, _) {
+                final count = (int.tryParse(value.text) ?? 1).clamp(1, 99);
+                final extra = _classActions.infusionManaCost(
+                  infusion,
+                  _character.resources['cadenciaCurrent'] ?? 0,
+                  count,
+                );
+                return Text(
+                  '${_arrowCost + extra} PM ($_arrowCost da flecha + $extra da infusão)',
+                );
+              },
             ),
           ],
         ),
@@ -1654,6 +1870,9 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
       _character,
       infusion,
       baseDamage: damage,
+      sides: _arrowSides,
+      successful: successful,
+      spellId: spellId,
       attacksThisTurn: attackCount,
     );
     if (!result.succeeded) {
@@ -1875,12 +2094,17 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     );
   }
 
-  Future<void> _castSpell(CharacterSpell spell, bool successful) async {
+  Future<void> _castSpell(
+    CharacterSpell spell,
+    bool successful, {
+    bool criticalFailure = false,
+  }) async {
     if (spell.actionType == 'spectral_arrow') {
       final result = _classActions.useMagicArrow(
         _character,
         spell,
         successful: successful,
+        sides: _arrowSides,
       );
       await _persist(result.character);
       return;
@@ -1893,6 +2117,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
       _character,
       spell,
       successful: successful,
+      criticalFailure: criticalFailure,
     );
     if (!result.succeeded) {
       if (mounted) {
@@ -1918,66 +2143,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
       );
       return;
     }
-    final damage = TextEditingController(text: '2');
-    final attacks = TextEditingController(text: '1');
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Aplicar Infusão ${infusion.name}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: damage,
-              autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Resultado dos 2d4 da Flecha Mágica',
-              ),
-            ),
-            TextField(
-              controller: attacks,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Ataques realizados no turno',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Aplicar'),
-          ),
-        ],
-      ),
-    );
-    final baseDamage = (int.tryParse(damage.text) ?? 2).clamp(2, 8);
-    final attackCount = (int.tryParse(attacks.text) ?? 1).clamp(1, 99);
-    damage.dispose();
-    attacks.dispose();
-    if (confirmed != true) return;
-    final result = _classActions.useInfusion(
-      _character,
-      infusion,
-      baseDamage: baseDamage,
-      attacksThisTurn: attackCount,
-      successful: successful,
-      spellId: spell.id,
-    );
-    if (!result.succeeded) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(result.error)));
-      }
-      return;
-    }
-    await _persist(result.character);
+    await _useInfusion(infusion, successful: successful, spellId: spell.id);
   }
 
   Future<void> _removeSpell(CharacterSpell spell) async {
@@ -2034,6 +2200,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
                   decoration: const InputDecoration(labelText: 'Tópico'),
                 ),
                 DropdownButtonFormField<String>(
+                  isExpanded: true,
                   initialValue: type,
                   decoration: const InputDecoration(labelText: 'Tipo'),
                   items:
@@ -2193,7 +2360,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               label: const Text('Gastar Humanidade'),
             ),
             OutlinedButton.icon(
-              onPressed: humanity >= 100
+              onPressed: humanity <= 1 || humanity >= 100
                   ? null
                   : () => _changeHumanity(spend: false),
               icon: const Icon(Icons.healing_outlined),
@@ -2207,7 +2374,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               label: const Text('Resistência Divina'),
             ),
             OutlinedButton(
-              onPressed: humanity >= 100
+              onPressed: humanity <= 1 || humanity >= 100
                   ? null
                   : () => _persist(
                       _humanity.restore(
@@ -2219,7 +2386,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               child: const Text('Fim do combate +5'),
             ),
             OutlinedButton(
-              onPressed: humanity >= 100
+              onPressed: humanity <= 1 || humanity >= 100
                   ? null
                   : () => _persist(
                       _humanity.restore(
@@ -2231,7 +2398,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               child: const Text('5 turnos +10'),
             ),
             OutlinedButton(
-              onPressed: humanity >= 100
+              onPressed: humanity <= 1 || humanity >= 100
                   ? null
                   : () => _persist(
                       _humanity.restore(_character, 100, 'Descanso completo'),
@@ -2243,6 +2410,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         if (_character.humanityHistory.isNotEmpty) ...[
           const Divider(height: 28),
           ExpansionTile(
+            key: const PageStorageKey('Histórico de Humanidade'),
             tilePadding: EdgeInsets.zero,
             title: const Text('Histórico de Humanidade'),
             children: [
@@ -2265,10 +2433,14 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
   Widget _luckSection() {
     final luck = (_character.resources['luck'] ?? 0).clamp(0, 3);
     final pending = _character.resources['pendingLuckBonus'] ?? 0;
+    final last = _character.rollHistory.firstOrNull;
+    final eligible =
+        last != null &&
+        (luck != 3 || last.die == 'd20' || last.type == 'damage');
     final description = switch (luck) {
       1 => 'Repete uma rolagem; o segundo resultado é obrigatório.',
-      2 => 'Adiciona +1 à próxima rolagem antes da confirmação.',
-      3 => 'Repete o dano de um ataque; o segundo resultado é obrigatório.',
+      2 => 'Escolha entre repetir e manter o maior resultado ou adicionar +3.',
+      3 => 'Transforma um d20 em 20 natural ou maximiza uma rolagem de dano.',
       _ => 'Nenhum efeito de Sorte ativo.',
     };
     return Column(
@@ -2284,16 +2456,22 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         ),
         const SizedBox(height: 8),
         Text(description),
+        if (last != null) Text('${last.name} · ${last.finalResult}'),
         const SizedBox(height: 10),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             FilledButton.icon(
-              onPressed: luck == 0 ? null : _useLuck,
+              onPressed: luck == 0 || !eligible ? null : () => _useLuck(),
               icon: const Icon(Icons.auto_awesome),
-              label: const Text('Usar Sorte'),
+              label: Text(luck == 2 ? 'Manter o maior' : 'Usar Sorte'),
             ),
+            if (luck == 2)
+              OutlinedButton(
+                onPressed: eligible ? () => _useLuck(bonus: true) : null,
+                child: const Text('Somar +3'),
+              ),
             OutlinedButton(
               onPressed: luck == 0 && pending == 0
                   ? null
@@ -2314,35 +2492,66 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     );
   }
 
-  Future<void> _useLuck() async {
+  Future<void> _useLuck({bool bonus = false}) async {
     final luck = (_character.resources['luck'] ?? 0).clamp(0, 3);
-    if (luck == 0) return;
+    final last = _character.rollHistory.firstOrNull;
+    if (luck == 0 || last == null) return;
+    final sides = int.tryParse(last.die.replaceFirst('d', ''));
+    if (sides == null || sides < 2) return;
     final label = switch (luck) {
-      1 => 'Repetir uma rolagem',
-      2 => 'Adicionar +1 à próxima rolagem',
-      _ => 'Repetir o dano de um ataque',
+      1 => 'Segunda chance',
+      2 => bonus ? '+3 no resultado' : 'Favor da Sorte',
+      _ => 'Intervenção do Destino',
     };
-    DiceRollRecord? roll;
-    if (luck != 2) {
-      roll = await DiceResultModal.show(
+    var roll = last;
+    if (!bonus && luck != 3) {
+      final reroll = await DiceResultModal.show(
         context,
         characterId: _character.id,
-        type: luck == 3 ? 'damage' : 'luck',
+        type: last.type,
         name: label,
-        sides: luck == 3 ? 6 : 20,
+        sides: sides,
+        modifiers: last.modifiers,
+        penalties: last.penalties,
       );
-      if (roll == null) return;
+      if (reroll == null) return;
+      if (luck == 1 || reroll.finalResult >= last.finalResult) roll = reroll;
     }
+    final modified = DiceRollRecord(
+      id: newId('luck'),
+      characterId: _character.id,
+      name: label,
+      type: last.type,
+      die: last.die,
+      rawResult: luck == 3 ? sides : roll.rawResult,
+      finalResult:
+          roll.finalResult +
+          (bonus
+              ? 3
+              : luck == 3
+              ? sides - last.rawResult
+              : 0),
+      modifiers: [
+        ...roll.modifiers,
+        if (bonus)
+          Modifier(
+            id: 'luck_bonus',
+            sourceId: _character.id,
+            sourceName: 'Sorte',
+            sourceType: 'luck',
+            targetType: 'roll',
+            targetId: last.type,
+            value: 3,
+          ),
+      ],
+      penalties: last.penalties,
+      createdAt: DateTime.now(),
+      origin: 'luck',
+    );
     await _persist(
       _character.copyWith(
-        resources: {
-          ..._character.resources,
-          'luck': 0,
-          'pendingLuckBonus': luck == 2 ? 1 : 0,
-        },
-        rollHistory: roll == null
-            ? _character.rollHistory
-            : [roll, ..._character.rollHistory].take(30).toList(),
+        resources: {..._character.resources, 'luck': 0, 'pendingLuckBonus': 0},
+        rollHistory: [modified, ..._character.rollHistory].take(30).toList(),
         actionHistory: [
           ActionUseRecord(
             id: newId('luck'),
@@ -2429,6 +2638,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         Text('Concentração: $concentration · ${state.threats} ameaça(s)'),
         const SizedBox(height: 8),
         DropdownButtonFormField<int>(
+          isExpanded: true,
           key: ValueKey('swordsman_threats_${state.threats}'),
           initialValue: state.threats,
           decoration: const InputDecoration(
@@ -2446,6 +2656,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<AttributeId>(
+          isExpanded: true,
           key: ValueKey(
             'swordsman_attribute_${_swordsmanAttackAttribute.name}',
           ),
@@ -2468,7 +2679,8 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Usando espada especializada (+1)'),
           value: _swordsmanSpecializedSword,
-          onChanged: (value) => setState(() => _swordsmanSpecializedSword = value),
+          onChanged: (value) =>
+              setState(() => _swordsmanSpecializedSword = value),
         ),
         SwitchListTile.adaptive(
           contentPadding: EdgeInsets.zero,
@@ -2478,7 +2690,8 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         ),
         if (!inCombat)
           FilledButton.icon(
-            onPressed: () => _persist(_techniques.setCombatState(_character, true)),
+            onPressed: () =>
+                _persist(_techniques.setCombatState(_character, true)),
             icon: const Icon(Icons.sports_martial_arts),
             label: const Text('Iniciar combate'),
           ),
@@ -2493,9 +2706,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               child: const Text('Início do turno'),
             ),
             FilledButton(
-              onPressed: inCombat
-                  ? () => _rollSwordsmanAttack()
-                  : null,
+              onPressed: inCombat ? () => _rollSwordsmanAttack() : null,
               child: const Text('Ataque de espada'),
             ),
             if (_character.level >= 2)
@@ -2761,6 +2972,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         if (_character.corruptionHistory.isNotEmpty) ...[
           const Divider(height: 28),
           ExpansionTile(
+            key: const PageStorageKey('Histórico de Corrupção'),
             tilePadding: EdgeInsets.zero,
             title: const Text('Histórico de Corrupção'),
             children: [
@@ -2981,9 +3193,18 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     );
   }
 
-  int _spellManaCost(CharacterSpell spell) => _corruption.isDemonicSpell(spell)
-      ? _corruption.spellCost(_character, spell.manaCost)
-      : spell.manaCost;
+  int _spellManaCost(CharacterSpell spell) {
+    if (spell.actionType == 'spectral_arrow') return _arrowCost;
+    if (spell.actionType == 'spectral_infusion') {
+      final infusion = ClassActionService.infusions
+          .where((item) => item.id == spell.actionId)
+          .firstOrNull;
+      if (infusion != null) return _infusionManaCost(infusion);
+    }
+    return _corruption.isDemonicSpell(spell)
+        ? _corruption.spellCost(_character, spell.manaCost)
+        : spell.manaCost;
+  }
 
   Widget _combatSection() {
     final demonicOnly = _corruption.status(_character).demonicOnly;
@@ -3062,7 +3283,6 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     final rawDefense =
         formulaBase +
         termValues.fold<double>(0, (sum, term) => sum + term.contribution);
-    final roundedDefense = rawDefense.floor().clamp(0, 999999);
     final statModifiers = _character.modifiers
         .where(
           (item) =>
@@ -3075,6 +3295,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     final defenseBonus = statModifiers
         .where((item) => item.targetId == 'defense')
         .fold<num>(0, (sum, item) => sum + item.value);
+    final roundedDefense = defense - defenseBonus;
     final armorClassBonus = statModifiers
         .where(
           (item) =>
@@ -3099,6 +3320,11 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
                   child: _defenseMetric('Defesa', defense),
                 ),
                 SizedBox(width: width, child: _defenseMetric('CA', armorClass)),
+                if (_character.resources['humanity'] == 1)
+                  SizedBox(
+                    width: width,
+                    child: _defenseMetric('CA não divina', armorClass + 6),
+                  ),
               ],
             );
           },
@@ -3133,7 +3359,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               if (formulaBase != 0)
                 Text('Base da fórmula: ${_formatSigned(formulaBase)}'),
               Text(
-                'Soma bruta: ${_formatDecimal(rawDefense)} → floor = $roundedDefense',
+                'Soma bruta: ${_formatDecimal(rawDefense)} → arredondada para baixo: $roundedDefense',
               ),
               Text(
                 'Defesa: $roundedDefense ${_formatSigned(defenseBonus)} = $defense',
@@ -3253,6 +3479,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         if (_character.experienceHistory.isNotEmpty) ...[
           const Divider(height: 28),
           ExpansionTile(
+            key: const PageStorageKey('Histórico de XP'),
             tilePadding: EdgeInsets.zero,
             title: const Text('Histórico de XP'),
             children: [
@@ -3286,6 +3513,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: amount,
                 decoration: const InputDecoration(labelText: 'Contribuição'),
                 items: const [
@@ -3380,6 +3608,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
           return AlertDialog(
             title: const Text('Aumentar atributo'),
             content: DropdownButtonFormField<AttributeId>(
+              isExpanded: true,
               initialValue: selected,
               decoration: InputDecoration(labelText: 'Atributo · $cost PD'),
               items: [
@@ -3426,6 +3655,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
           return AlertDialog(
             title: const Text('Aumentar perícia'),
             content: DropdownButtonFormField<CatalogEntry>(
+              isExpanded: true,
               initialValue: selected,
               decoration: InputDecoration(labelText: 'Perícia · $spent/5'),
               items: [
@@ -3486,6 +3716,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<String>(
+                isExpanded: true,
                 initialValue: selectedArea,
                 decoration: const InputDecoration(labelText: 'Área'),
                 items: [
@@ -3497,6 +3728,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: amount,
                 decoration: const InputDecoration(labelText: 'Impacto na cena'),
                 items: const [
@@ -3554,6 +3786,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: base,
                 decoration: const InputDecoration(labelText: 'Dificuldade'),
                 items: const [
@@ -3567,6 +3800,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<int>(
+                isExpanded: true,
                 initialValue: participation,
                 decoration: const InputDecoration(labelText: 'Participação'),
                 items: const [
@@ -3670,6 +3904,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         builder: (context, setDialogState) => AlertDialog(
           title: const Text('Converter XP de área'),
           content: DropdownButtonFormField<String>(
+            isExpanded: true,
             initialValue: selectedArea,
             decoration: const InputDecoration(labelText: 'Área'),
             items: [
@@ -3754,6 +3989,7 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
         builder: (context, setDialogState) => AlertDialog(
           title: const Text('Converter 25 XP de combate'),
           content: DropdownButtonFormField<AttributeId>(
+            isExpanded: true,
             initialValue: selected,
             decoration: const InputDecoration(labelText: 'Atributo permitido'),
             items: [

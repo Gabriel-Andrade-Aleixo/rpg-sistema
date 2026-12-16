@@ -216,28 +216,45 @@ class CombatTechniqueService {
         .toList(),
   );
 
-  Character setCombatState(Character character, bool active) =>
-      character.copyWith(
-        combatContext: {...character.combatContext, 'inCombat': active},
-        resources: active ||
-                !character.resources.keys.any((key) => key.startsWith('swordsman'))
-            ? character.resources
-            : {
-                ...character.resources,
-                'swordsmanThreats': 0,
-                'swordsmanConcentration': 0,
-                'swordsmanDodgeUsed': 0,
-                'swordsmanOpeningUsed': 0,
-              },
-        techniques: character.techniques
-            .map(
-              (item) => item.copyWith(
-                cooldownRemaining: active ? item.cooldownRemaining : 0,
-                usedThisCombat: active ? item.usedThisCombat : false,
-              ),
-            )
-            .toList(),
-      );
+  Character setCombatState(Character character, bool active) {
+    final resources = {...character.resources};
+    if (resources.containsKey('compassoMax')) {
+      resources['compassoCurrent'] = active && character.level >= 9 ? 1 : 0;
+    }
+    if (!active && resources.containsKey('focoMax')) {
+      resources['focoCurrent'] = resources['focoMax']!;
+      resources['cadenciaCurrent'] = 0;
+      resources['infusionsThisTurn'] = 0;
+      resources['precisionUsed'] = 0;
+      resources['spectralAttacks'] = 0;
+      resources['spectralInfusionUsedThisTurn'] = 0;
+    }
+    if (!active) resources.remove('rage');
+    return character.copyWith(
+      combatContext: {...character.combatContext, 'inCombat': active},
+      resources:
+          active ||
+              !character.resources.keys.any(
+                (key) => key.startsWith('swordsman'),
+              )
+          ? resources
+          : {
+              ...resources,
+              'swordsmanThreats': 0,
+              'swordsmanConcentration': 0,
+              'swordsmanDodgeUsed': 0,
+              'swordsmanOpeningUsed': 0,
+            },
+      techniques: character.techniques
+          .map(
+            (item) => item.copyWith(
+              cooldownRemaining: active ? item.cooldownRemaining : 0,
+              usedThisCombat: active ? item.usedThisCombat : false,
+            ),
+          )
+          .toList(),
+    );
+  }
 
   String _limit(String value, int maximum) {
     final clean = value.trim();

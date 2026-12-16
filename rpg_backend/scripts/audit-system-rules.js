@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
 
+import { withSystemRules } from '../lib/systemCatalog.js';
 import { closePool } from '../lib/postgres.js';
 import { loadCatalogFromDatabase } from '../lib/catalogStore.js';
 
@@ -22,14 +23,14 @@ const expectedClasses = {
     id: 'barbarian',
     defense: f(0, { dexterity: .5, constitution: .5 }),
     hp: hp(f(20, { constitution: 3 }), f(8, { constitution: 1 }), { die: 12, ...f(0, { constitution: 1 }) }, { die: 6, ...f(6, { constitution: 1 }) }),
-    attributeProgression: [p(1, 3, { strength: 1 }), p(4, 10, { strength: 1, constitution: 1 })],
+    attributeProgression: [p(1, 3, { constitution: 1 }), p(4, 10, { strength: 1, constitution: 1 })],
     allowedCombatXpAttributes: ['strength', 'constitution', 'dexterity'],
-    text: 'Híbrido: 6 + 1d6 + Constituição',
+    text: 'A cada 20% de vida perdida',
   },
   Mago: {
     id: 'mage',
     defense: f(0, { dexterity: .4, constitution: .4, intelligence: .2 }),
-    hp: hp(f(10, { constitution: 3 }), f(7, { constitution: 1 }), { die: 8, ...f(0, { constitution: 1 }) }, { die: 6, ...f(3, { constitution: 1 }) }),
+    hp: hp(f(10, { constitution: 3 }), f(7, { constitution: 1 }), { die: 10, ...f(0, { constitution: 1 }) }, { die: 6, ...f(3, { constitution: 1 }) }),
     mana: f(10, { intelligence: 3 }),
     attributeProgression: [p(1, 10, { intelligence: 1 })],
     allowedCombatXpAttributes: ['intelligence', 'charisma'],
@@ -37,10 +38,10 @@ const expectedClasses = {
   },
   'Arqueiro Espectral': {
     id: 'spectral_archer',
-    defense: f(0, { constitution: .4, dexterity: .3, intelligence: .3 }),
-    hp: hp(f(10, { constitution: 2, dexterity: 2 }), f(5, { constitution: 1 }), { die: 8, ...f(0, { constitution: 1 }) }, { die: 4, ...f(4, { constitution: 1 }) }),
+    defense: f(0, { constitution: .4, dexterity: .2, intelligence: .4 }),
+    hp: hp(f(10, { constitution: 2, dexterity: 2 }), f(6, { constitution: 1 }), { die: 8, ...f(0, { constitution: 1 }) }, { die: 4, ...f(4, { constitution: 1 }) }),
     mana: f(15, { intelligence: 1, dexterity: 2 }),
-    resources: [{ id: 'foco', name: 'Foco', maximum: f(6, { intelligence: 2 }) }, { id: 'cadencia', name: 'Cadência', maximum: f(3) }],
+    resources: [{ id: 'foco', name: 'Foco', maximum: f(6, { intelligence: 2 }) }, { id: 'cadencia', name: 'Cadência', maximum: f(3), initial: 0 }],
     attributeProgression: [p(1, 3, { dexterity: 1 }), p(4, 10, { dexterity: 1, intelligence: 1 })],
     allowedCombatXpAttributes: ['dexterity', 'intelligence'],
     text: 'Realiza 5 ataques',
@@ -48,12 +49,12 @@ const expectedClasses = {
   'Maestro Tático': {
     id: 'tactical_maestro',
     defense: f(0, { dexterity: .4, charisma: .4, intelligence: .2 }),
-    hp: hp(f(10, { constitution: 3, charisma: 2 }), f(5, { constitution: 1 }), { die: 8, ...f(0, { constitution: 1 }) }, { die: 4, ...f(4, { constitution: 1 }) }),
-    mana: f(7, { intelligence: 1, charisma: 3 }),
-    resources: [{ id: 'compasso', name: 'Compasso', maximum: f(3) }],
+    hp: hp(f(10, { constitution: 3, charisma: 2 }), f(6, { constitution: 1 }), { die: 8, ...f(0, { constitution: 1 }) }, { die: 4, ...f(4, { constitution: 1 }) }),
+    mana: f(7, { intelligence: 1, charisma: 2 }),
+    resources: [{ id: 'compasso', name: 'Compasso', maximum: f(3), initial: 0 }],
     attributeProgression: [p(1, 3, { charisma: 1 }), p(4, 10, { charisma: 1, intelligence: 1 })],
     allowedCombatXpAttributes: ['charisma', 'intelligence'],
-    text: 'Pode aplicar debuff uma segunda vez',
+    text: 'Pulso de Ritmo',
   },
   Clérigo: {
     id: 'cleric',
@@ -141,7 +142,10 @@ const expectedSkills = {
 
 try {
   assertDocumentRules(documentText);
-  const catalog = await loadCatalogFromDatabase();
+  const offline = process.argv.includes('--offline');
+  const catalog = offline
+    ? withSystemRules({ entries: Object.keys(expectedClasses).map(name => ({ category: 'Classes', name })) })
+    : await loadCatalogFromDatabase();
   const classEntries = entriesFor(catalog, 'Classes');
   const raceEntries = entriesFor(catalog, 'Racas');
   const skillEntries = entriesFor(catalog, 'Perícias');
@@ -156,9 +160,20 @@ try {
       if (!(field in expected)) continue;
       assert.deepEqual(metadata[field], expected[field], `${name}: ${field} diverge do documento`);
     }
+    assert.ok(normalize(documentText).includes(normalize(expected.text)), `${name}: trecho não encontrado no DOCX`);
     assert.ok(normalize(entry.description).includes(normalize(expected.text)), `${name}: descrição atualizada não encontrada`);
   }
 
+  if (offline) {
+    console.log('DOCX e catálogo local conferidos: 11 classes. Nenhum acesso ao banco.');
+  } else {
+    auditDatabase(classEntries, raceEntries, skillEntries, systemEntries);
+  }
+} finally {
+  await closePool();
+}
+
+function auditDatabase(classEntries, raceEntries, skillEntries, systemEntries) {
   for (const [name, expected] of Object.entries(expectedRaces)) {
     const entry = findEntry(raceEntries, name);
     assert.ok(entry, `Raça ausente: ${name}`);
@@ -223,14 +238,12 @@ try {
   console.log(`Auditoria do DOCX concluída: ${Object.keys(expectedClasses).length} classes, ${Object.keys(expectedRaces).length} raças, ${Object.keys(expectedSkills).length} perícias, Técnicas de Combate, Humanidade, Corrupção e XP corretos.`);
   console.log(`Classes de catálogo sem regras jogáveis: ${unsupported.join(', ') || 'nenhuma'}.`);
   console.log(`Raças de catálogo sem regras jogáveis: ${unsupportedRaces.join(', ') || 'nenhuma'}.`);
-} finally {
-  await closePool();
 }
 
 function loadSystemDocument() {
   const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
   const documentPath = process.env.RPG_SYSTEM_DOCUMENT
-    || path.resolve(scriptDirectory, '../../RPG SISTEMA V0.4.docx');
+    || path.resolve(scriptDirectory, '../../RPG SISTEMA V0.5.2 Beta (N oficial).docx');
   if (!fs.existsSync(documentPath)) {
     throw new Error(`Documento oficial não encontrado: ${documentPath}`);
   }
@@ -256,7 +269,7 @@ function assertDocumentRules(text) {
     'paladino', 'ladino', 'ranger', 'bardo', 'lutador', 'espadachim', 'thri-kreen',
     'vedalken', 'lizardfolk', 'genasi', 'bugbear', 'elfos',
     'tecnicas de combate geral', 'treina la fora de combate',
-    '5 da divindade atual',
+    'bonus de dano divino divindade 20',
     'defesa destreza 60 constituicao 30 inteligencia 10',
     'comecam o game com 1 em forca 1 em destreza e 1 em furtividade',
     'comecam o game com religiao 2',

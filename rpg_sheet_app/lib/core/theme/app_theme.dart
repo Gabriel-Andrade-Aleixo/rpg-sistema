@@ -1,32 +1,34 @@
 import 'package:flutter/material.dart';
 
 abstract final class AppColors {
-  static const darkBackground = Color(0xFF0A0910);
-  static const darkSidebar = Color(0xFF141320);
-  static const darkSurface = Color(0xFF211F35);
-  static const darkSurfaceAlt = Color(0xFF292640);
-  static const darkSurfaceRaised = Color(0xFF3D3960);
-  static const darkInk = Color(0xFFF0EFF6);
-  static const darkMuted = Color(0xFFC2BEDA);
-  static const darkLine = Color(0xFF524B81);
+  static const darkBackground = Color(0xFF101216);
+  static const darkSidebar = Color(0xFF17191F);
+  static const darkSurface = Color(0xFF1E2129);
+  static const darkSurfaceAlt = Color(0xFF272B35);
+  static const darkSurfaceRaised = Color(0xFF353348);
+  static const darkInk = Color(0xFFF4F5FA);
+  static const darkMuted = Color(0xFFC0C6D4);
+  static const darkLine = Color(0xFF404653);
 
-  static const lightBackground = Color(0xFFF0EFF6);
-  static const lightSidebar = Color(0xFFE0DFEC);
-  static const lightSurface = Color(0xFFFAF9FC);
-  static const lightSurfaceAlt = Color(0xFFEDECF4);
-  static const lightSurfaceRaised = Color(0xFFC2BFD9);
-  static const lightInk = Color(0xFF151221);
-  static const lightMuted = Color(0xFF3F3663);
-  static const lightLine = Color(0xFFC2BFD9);
+  static const lightBackground = Color(0xFFF3F5F8);
+  static const lightSidebar = Color(0xFFEDF0F5);
+  static const lightSurface = Color(0xFFFFFFFF);
+  static const lightSurfaceAlt = Color(0xFFF5F6FA);
+  static const lightSurfaceRaised = Color(0xFFEBE8FA);
+  static const lightInk = Color(0xFF1D202B);
+  static const lightMuted = Color(0xFF50596B);
+  static const lightLine = Color(0xFFD3D8E2);
 
-  static const red = Color(0xFF655CA3);
-  static const lightRed = Color(0xFF514983);
-  static const gold = Color(0xFFA7B57D);
-  static const lightGold = Color(0xFF74824A);
-  static const green = Color(0xFF7CB68C);
-  static const lightGreen = Color(0xFF498359);
-  static const danger = Color(0xFFDE6760);
-  static const warning = Color(0xFFE1AA5C);
+  static const red = Color(0xFF7055BF);
+  static const lightRed = Color(0xFF5B409D);
+  static const gold = Color(0xFFF1C784);
+  static const lightGold = Color(0xFF805214);
+  static const green = Color(0xFF68C8AB);
+  static const lightGreen = Color(0xFF10745D);
+  static const danger = Color(0xFFFF9993);
+  static const mana = Color(0xFFA59AFA);
+  static const lightMana = Color(0xFF7055BF);
+  static const warning = Color(0xFFF5BE6C);
 }
 
 class RunalithScrollBehavior extends MaterialScrollBehavior {
@@ -74,11 +76,11 @@ abstract final class AppTheme {
       secondaryContainer: surfaceRaised,
       onSecondaryContainer: ink,
       tertiary: green,
-      onTertiary: Colors.white,
+      onTertiary: isDark ? AppColors.darkBackground : Colors.white,
       tertiaryContainer: surfaceAlt,
       onTertiaryContainer: ink,
       error: isDark ? AppColors.danger : const Color(0xFFA93129),
-      onError: Colors.white,
+      onError: isDark ? AppColors.darkBackground : Colors.white,
       errorContainer: surfaceAlt,
       onErrorContainer: ink,
       surface: surface,

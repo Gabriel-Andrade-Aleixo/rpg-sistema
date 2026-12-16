@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const { Sistema } = createRequire(import.meta.url)('../data/document-rules.json');
 
 import { closePool } from '../lib/postgres.js';
 import { ensureCatalogCategories, upsertCatalogEntry } from '../lib/catalogStore.js';
@@ -40,9 +42,11 @@ try {
     'Atributos e Progressao': attributesSystemDescription(),
     'Pericias e Formulas': skillsSystemDescription(),
     'Experiencia e Nivel': experienceDescription(),
-    'Humanidade e Divindade': humanityDescription(),
+    'Humanidade e Divindade': Sistema['Humanidade e Divindade'].join('\n'),
+    'Sistema de Magias': Sistema['Sistema de Magias'].join('\n'),
+    'Turnos e Rodadas': Sistema['Turnos e Rodadas'].join('\n'),
     'Classe de Armadura e Combate': armorClassDescription(),
-    Sorte: luckDescription(),
+    Sorte: Sistema.Sorte.join('\n'),
   };
 
   for (const [name, description] of Object.entries(systemCards)) {
@@ -199,26 +203,6 @@ A cada 20 XP, o personagem recebe 1 Ponto de Desenvolvimento e os 20 XP são con
 O limite absoluto de atributo continua sendo +20 e toda evolução depende da aprovação do mestre.`;
 }
 
-function humanityDescription() {
-  return `# Humanidade e Divindade
-
-Todo personagem possui Humanidade e Divindade entre 0 e 100. Ao gastar Humanidade, a Divindade aumenta na mesma proporção.
-
-**Resistência Divina:** 1d20 + floor(Humanidade ÷ 10)
-
-| Humanidade | Estado | CD | Efeitos principais |
-| --- | --- | ---: | --- |
-| 100-81 | Humanidade plena | - | Sem influência suficiente para exigir teste. |
-| 80-51 | Humanidade estável | 17 | Transformações mínimas; Clérigo e Paladino usam CD 15 pela regra específica da classe. |
-| 50-26 | Influência divina | 18 | Dano de Magia Divina recebe +5% da Divindade. Acerto divino = floor(Divindade ÷ 15), máximo +5. |
-| 25-11 | Domínio divino severo | 18 | Falha pode causar perda da ação, controle temporário e 1d20 de dano. |
-| 10-2 | Humanidade crítica | 19 | Apenas Milagres reduzem Humanidade; bônus continuam escalando. |
-| 1 | Estado de Avatar | Especial | Teste de controle a cada turno; falha leva a Humanidade 0. |
-| 0 | Manifestação Divina Total | - | Personagem injogável; só recebe dano de Magia Divina e perde 1d20 de vida por turno. |
-
-Retorno da Manifestação ocorre apenas pelas condições descritas no sistema: morrer e passar nos testes de morte, ou outro Clérigo selar os poderes divinos.`;
-}
-
 function armorClassDescription() {
   return `# Classe de Armadura e Combate
 
@@ -227,22 +211,6 @@ function armorClassDescription() {
 **Classe de Armadura:** CA = 10 + Defesa
 
 O resultado da Defesa é sempre arredondado para baixo. Equipamentos, habilidades e efeitos podem aplicar modificadores adicionais quando estiverem explicitamente descritos em seus cadastros.`;
-}
-
-function luckDescription() {
-  return `# Sistema de Sorte
-
-- Todos começam com Sorte 0.
-- Sorte só vem de itens extremamente raros.
-- Valor máximo: 3.
-- Efeitos não se acumulam; prevalece o maior.
-- A Sorte volta a 0 ao final da sessão ou após seu uso.
-
-## Efeitos
-
-- Sorte 1: repete uma rolagem qualquer uma vez por sessão; o segundo resultado é obrigatório.
-- Sorte 2: adiciona +1 a uma rolagem, depois de rolar e antes da confirmação, uma vez por sessão.
-- Sorte 3: repete o dano de um único ataque uma vez por sessão; o segundo resultado é obrigatório.`;
 }
 
 function loadDotEnv() {

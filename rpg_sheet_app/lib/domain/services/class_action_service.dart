@@ -4,6 +4,7 @@ import '../../models/character.dart';
 import '../../models/character_records.dart';
 import '../../models/rpg_rule_models.dart';
 import '../../utils/id_generator.dart';
+import '../calculators/attribute_calculator.dart';
 import 'humanity_service.dart';
 import 'corruption_service.dart';
 
@@ -13,7 +14,7 @@ class SpectralInfusion {
   final String name;
   final int manaCost;
   final String effect;
-  int get focusCost => 1;
+  int get focusCost => 0;
 }
 
 class ClassActionResult {
@@ -25,6 +26,8 @@ class ClassActionResult {
 
 class ClassActionService {
   const ClassActionService();
+
+  static const arrowCosts = {4: 1, 6: 3, 8: 6};
 
   static const infusions = [
     SpectralInfusion(
@@ -43,13 +46,13 @@ class ClassActionService {
       'piercing',
       'Perfurante',
       2,
-      'Ignora redução leve/moderada e causa +1 dano.',
+      'Ignora redução leve/moderada e, com 3 Cadência, forte. Não ignora imunidades.',
     ),
     SpectralInfusion(
       'kinetic',
       'Cinética',
       1,
-      'Empurra o alvo ou aplica -1 movimento.',
+      'Empurra 1 m ou reduz o movimento em 1 m por 2 rodadas.',
     ),
     SpectralInfusion(
       'spectral',
@@ -62,10 +65,11 @@ class ClassActionService {
   ({List<int> dice, int total}) magicArrowDamage([
     int? firstDie,
     int? secondDie,
+    int sides = 4,
   ]) {
     final random = Random();
-    final first = (firstDie ?? random.nextInt(4) + 1).clamp(1, 4);
-    final second = (secondDie ?? random.nextInt(4) + 1).clamp(1, 4);
+    final first = (firstDie ?? random.nextInt(sides) + 1).clamp(1, sides);
+    final second = (secondDie ?? random.nextInt(sides) + 1).clamp(1, sides);
     return (dice: [first, second], total: first + second);
   }
 
@@ -91,22 +95,31 @@ class ClassActionService {
     final base = baseDamage.clamp(0, 999999);
     final cadenceBonus = cadence >= 3 ? cadenceDamage.clamp(0, 8) : 0;
     return switch (infusion.id) {
-      'impact' => (hit: base + 1 + cadenceBonus, miss: 0),
-      'piercing' => (hit: base + 1 + cadenceBonus, miss: 0),
-      'spectral' => (hit: base + cadenceBonus, miss: 0),
+      'impact' => (hit: base + (cadence >= 3 ? 2 : 1) + cadenceBonus, miss: 0),
       _ => (hit: base + cadenceBonus, miss: 0),
     };
   }
 
+  bool _cannotAct(Character character) =>
+      character.resources['humanity'] == 0 ||
+      character.resources['unconscious'] == 1;
+
   ClassActionResult useInfusion(
     Character character,
     SpectralInfusion infusion, {
-    int baseDamage = 0,
+    required int baseDamage,
+    int sides = 4,
     int attacksThisTurn = 1,
     bool successful = true,
     bool critical = false,
     String spellId = '',
   }) {
+    if (_cannotAct(character)) {
+      return ClassActionResult(
+        character,
+        error: 'O personagem não está no controle do corpo.',
+      );
+    }
     final cadence = character.resources['cadenciaCurrent'] ?? 0;
     final used = character.resources['infusionsThisTurn'] ?? 0;
     final limit = attacksThisTurn.clamp(1, 4);
@@ -123,7 +136,15 @@ class ClassActionService {
         error: 'A Infusão Espectral só pode ser usada uma vez por turno.',
       );
     }
-    final manaCost = infusionManaCost(infusion, cadence, attacksThisTurn);
+    final cost = arrowCosts[sides];
+    if (cost == null || baseDamage < 2 || baseDamage > sides * 2) {
+      return ClassActionResult(
+        character,
+        error: 'Informe um resultado válido para os dois dados da flecha.',
+      );
+    }
+    final manaCost =
+        cost + infusionManaCost(infusion, cadence, attacksThisTurn);
     final focus = character.resources['focoCurrent'] ?? 0;
     if (focus < infusion.focusCost) {
       return ClassActionResult(character, error: 'Foco insuficiente.');
@@ -134,17 +155,16 @@ class ClassActionService {
     final damage = infusionDamage(infusion, baseDamage, cadence, cadenceDamage);
     final healthSpent = (manaCost - character.currentMana).clamp(0, manaCost);
     final chainAttacks = infusion.id == 'spectral' && successful ? 2 : 0;
-    final attackBonus = infusion.id == 'precision'
-        ? (attacksThisTurn > 1 ? 1 : 2)
-        : 0;
-    final damageEffect = baseDamage > 0
-        ? ' Dano no acerto: ${damage.hit}.'
-        : '';
+    final precision = infusion.id == 'precision';
+    final attackBonus =
+        _cadenceAccuracy(character) +
+        (precision ? (character.resources['precisionUsed'] == 1 ? 1 : 2) : 0);
+    final damageEffect = successful ? ' Dano no acerto: ${damage.hit}.' : '';
     final result =
         '${infusion.effect}'
         '${attackBonus > 0 ? ' Bônus de acerto +$attackBonus.' : ''}'
         '${chainAttacks > 0 ? ' Até $chainAttacks ataques encadeados.' : ''}'
-        '${cadence >= 2 ? ' Bônus de Cadência: +1 efeito e +1 no primeiro acerto.' : ''}'
+        ' · Flecha 2d$sides.'
         '$damageEffect'
         '${cadenceDamage > 0 ? ' Cadência +$cadenceDamage de dano.' : ''}'
         '${healthSpent > 0 ? ' Mana insuficiente: $healthSpent de Vida consumida.' : ''}';
@@ -162,6 +182,8 @@ class ClassActionService {
           ...character.resources,
           'focoCurrent': focus - infusion.focusCost,
           'infusionsThisTurn': used + 1,
+          'spectralAttacks': (character.resources['spectralAttacks'] ?? 0) + 1,
+          if (precision) 'precisionUsed': 1,
           'spectralInfusionUsedThisTurn': infusion.id == 'spectral'
               ? 1
               : character.resources['spectralInfusionUsedThisTurn'] ?? 0,
@@ -192,6 +214,12 @@ class ClassActionService {
     );
   }
 
+  int _cadenceAccuracy(Character character) {
+    if ((character.resources['cadenciaCurrent'] ?? 0) < 2) return 0;
+    return ((character.resources['spectralAttacks'] ?? 0) == 0 ? 1 : 0) +
+        (character.level >= 3 ? 1 : 0);
+  }
+
   Character advanceSpectralTurn(
     Character character, {
     bool attacked = true,
@@ -199,15 +227,23 @@ class ClassActionService {
   }) {
     final cadence = character.resources['cadenciaCurrent'] ?? 0;
     final focus = character.resources['focoCurrent'] ?? 0;
+    if (tookDamage) {
+      return character.copyWith(
+        resources: {
+          ...character.resources,
+          'cadenciaCurrent': (cadence - 1).clamp(0, 3),
+        },
+      );
+    }
     final focusMax = character.resources['focoMax'] ?? focus;
     return character.copyWith(
       resources: {
         ...character.resources,
         'infusionsThisTurn': 0,
+        'precisionUsed': 0,
+        'spectralAttacks': 0,
         'spectralInfusionUsedThisTurn': 0,
-        'cadenciaCurrent': !attacked || tookDamage
-            ? (cadence - 1).clamp(0, 3)
-            : cadence,
+        'cadenciaCurrent': !attacked ? (cadence - 1).clamp(0, 3) : cadence,
         'focoCurrent': (focus + 2).clamp(0, focusMax),
       },
     );
@@ -219,12 +255,35 @@ class ClassActionService {
     required bool successful,
     int? firstDie,
     int? secondDie,
+    int sides = 4,
+    bool critical = false,
   }) {
-    final damage = magicArrowDamage(firstDie, secondDie);
+    if (_cannotAct(character)) {
+      return ClassActionResult(
+        character,
+        error: 'O personagem não está no controle do corpo.',
+      );
+    }
+    final cost = arrowCosts[sides];
+    if (cost == null) {
+      return ClassActionResult(character, error: 'Potência inválida.');
+    }
+    final damage = magicArrowDamage(firstDie, secondDie, sides);
+    final healthSpent = (cost - character.currentMana).clamp(0, cost);
+    final bonus =
+        successful && (character.resources['cadenciaCurrent'] ?? 0) >= 3
+        ? Random().nextInt(critical ? 8 : 4) + 1
+        : 0;
     return ClassActionResult(
       character.copyWith(
+        currentMana: (character.currentMana - cost).clamp(0, character.maxMana),
+        currentHp: (character.currentHp - healthSpent).clamp(
+          0,
+          character.maxHp,
+        ),
         resources: {
           ...character.resources,
+          'spectralAttacks': (character.resources['spectralAttacks'] ?? 0) + 1,
           'cadenciaCurrent': successful
               ? ((character.resources['cadenciaCurrent'] ?? 0) + 1).clamp(0, 3)
               : character.resources['cadenciaCurrent'] ?? 0,
@@ -243,8 +302,9 @@ class ClassActionService {
           ActionUseRecord(
             id: newId('action'),
             name: 'Flecha Mágica',
+            manaSpent: cost,
             result:
-                '${successful ? 'Sucesso' : 'Falha'} · 2d4 = ${damage.dice.join(' + ')} = ${damage.total} de dano',
+                '${successful ? 'Sucesso' : 'Falha'} · 2d$sides = ${damage.dice.join(' + ')} = ${damage.total} · Cadência +$bonus · ${successful ? damage.total + bonus : 0} de dano · Acerto +${_cadenceAccuracy(character)}',
             createdAt: DateTime.now(),
           ),
           ...character.actionHistory,
@@ -257,14 +317,33 @@ class ClassActionService {
     Character character,
     CharacterSpell spell, {
     required bool successful,
+    bool criticalFailure = false,
   }) {
+    if (_cannotAct(character)) {
+      return ClassActionResult(
+        character,
+        error: 'O personagem não está no controle do corpo.',
+      );
+    }
     const corruption = CorruptionService();
+    if (character.resources['rage'] == 1) {
+      return ClassActionResult(
+        character,
+        error: 'Encerre a Fúria antes de conjurar.',
+      );
+    }
     const humanity = HumanityService();
     final demonic = corruption.isDemonicSpell(spell);
     final divine = _normalize(spell.type) == 'divina';
-    final manaCost = demonic
-        ? corruption.spellCost(character, spell.manaCost)
-        : spell.manaCost;
+    final divisor = successful || criticalFailure ? 1 : 2;
+    final manaCost =
+        (demonic
+            ? corruption.spellCost(character, spell.manaCost)
+            : spell.manaCost) ~/
+        divisor;
+    final humanityCost = divine && humanity.humanity(character) <= 10
+        ? 0
+        : spell.humanityCost ~/ divisor;
     final damageBonus = demonic ? corruption.damageBonus(character) : 0;
     final divineBonus = divine ? humanity.faithDamageBonus(character) : 0;
     if (divine && spell.degree > religionGrade(character)) {
@@ -278,7 +357,7 @@ class ClassActionService {
     if (focus < spell.focusCost) {
       return ClassActionResult(character, error: 'Foco insuficiente.');
     }
-    if ((character.resources['humanity'] ?? 100) < spell.humanityCost) {
+    if ((character.resources['humanity'] ?? 100) < humanityCost) {
       return ClassActionResult(character, error: 'Humanidade insuficiente.');
     }
     var next = character.copyWith(
@@ -292,10 +371,10 @@ class ClassActionService {
         'focoCurrent': focus - spell.focusCost,
       },
     );
-    if (spell.humanityCost > 0) {
+    if (humanityCost > 0) {
       next = const HumanityService().spend(
         next,
-        spell.humanityCost,
+        humanityCost,
         'Magia: ${spell.name}',
       );
     }
@@ -315,9 +394,13 @@ class ClassActionService {
           name: spell.name,
           manaSpent: manaCost,
           focusSpent: spell.focusCost,
-          humanitySpent: spell.humanityCost,
+          humanitySpent: humanity.humanity(character) - humanity.humanity(next),
           result:
-              '${successful ? 'Sucesso' : 'Falha'}${damageBonus > 0 ? ' · dano demoníaco +$damageBonus' : ''}${divineBonus > 0 ? ' · dano divino +$divineBonus (5% da Divindade)' : ''}${healthSpent > 0 ? ' · $healthSpent de Vida consumida por falta de Mana' : ''}',
+              '${successful
+                  ? 'Sucesso'
+                  : criticalFailure
+                  ? 'Falha crítica'
+                  : 'Falha'}${damageBonus > 0 ? ' · dano demoníaco +$damageBonus' : ''}${divineBonus > 0 ? ' · dano divino +$divineBonus (5% da Divindade)' : ''}${healthSpent > 0 ? ' · $healthSpent de Vida consumida por falta de Mana' : ''}',
           createdAt: DateTime.now(),
         ),
         ...next.actionHistory,
@@ -327,14 +410,23 @@ class ClassActionService {
   }
 
   int religionValue(Character character) {
-    final faith = character.attributes[AttributeId.faith] ?? 0;
+    final faith = const AttributeCalculator()
+        .calculate(character, AttributeId.faith, character.modifiers)
+        .total;
+    final minimum = character.modifiers
+        .where(
+          (item) =>
+              item.targetType == 'skillMinimum' &&
+              item.targetId.contains('relig'),
+        )
+        .fold<int>(0, (value, item) => max(value, item.value.toInt()));
     final skill = character.skillBonuses.entries
         .where((entry) => _normalize(entry.key).contains('relig'))
         .fold<int>(
           0,
           (value, entry) => value > entry.value ? value : entry.value,
         );
-    return (faith + skill).clamp(0, 999);
+    return (faith + skill).clamp(minimum, 999);
   }
 
   int religionGrade(Character character) {
