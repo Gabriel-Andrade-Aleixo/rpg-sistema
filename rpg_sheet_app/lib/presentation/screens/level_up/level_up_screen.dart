@@ -52,12 +52,19 @@ class _LevelUpScreenState extends State<LevelUpScreen> {
     );
     final maximumLevel = widget.character.level >= 10;
     final xpCost = _experience.classXpRequired(widget.character.level);
-    final xpGain = (int.tryParse(_xpGain.text) ?? 0).clamp(0, 999999);
-    final availableXp = widget.character.classXp + xpGain;
-    final nextCharacter = _recalculation.recalculate(
-      widget.character.copyWith(level: preview.toLevel),
-      widget.catalog,
-    );
+    final xpGain = _xpGain.text.isEmpty ? 0 : int.tryParse(_xpGain.text);
+    final validGain =
+        xpGain != null &&
+        xpGain >= 0 &&
+        widget.character.classXp + xpGain <= 1000000 &&
+        widget.character.classXpTotal + xpGain <= 1000000;
+    final availableXp = widget.character.classXp + (validGain ? xpGain : 0);
+    final nextCharacter = maximumLevel
+        ? widget.character
+        : _recalculation.recalculate(
+            widget.character.copyWith(level: preview.toLevel),
+            widget.catalog,
+          );
     final method = widget.character.hpProgressionMode;
     final formula = switch (method) {
       HpProgressionMode.fixed => widget.characterClass.hpFixedFormula,
@@ -76,8 +83,8 @@ class _LevelUpScreenState extends State<LevelUpScreen> {
     final validRoll = die != null && raw != null && raw >= 1 && raw <= die;
     final hp = method == HpProgressionMode.fixed
         ? formulaValue
-        : validRoll
-        ? (formulaValue ?? 0) + raw
+        : validRoll && formulaValue != null
+        ? formulaValue + raw
         : null;
 
     return Scaffold(
@@ -97,7 +104,10 @@ class _LevelUpScreenState extends State<LevelUpScreen> {
           TextFormField(
             controller: _xpGain,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'XP de Classe ganho'),
+            decoration: InputDecoration(
+              labelText: 'XP de Classe ganho',
+              errorText: validGain ? null : 'XP inválido ou acima do limite.',
+            ),
             onChanged: (_) => setState(() {}),
           ),
           const SizedBox(height: 8),
@@ -117,6 +127,10 @@ class _LevelUpScreenState extends State<LevelUpScreen> {
             '$availableXp / $xpCost XP',
           ),
           if (!maximumLevel) ...[
+            if (widget.character.resources['humanity'] == 0)
+              const Text(
+                'Manifestação Divina Total: apenas a vida máxima aumenta.',
+              ),
             _summary('Método de vida', method.label),
             _summary(
               'Base e modificadores no novo nível',
@@ -157,13 +171,13 @@ class _LevelUpScreenState extends State<LevelUpScreen> {
           ],
           const SizedBox(height: 18),
           OutlinedButton(
-            onPressed: xpGain <= 0 ? null : _registerOnly,
+            onPressed: validGain && xpGain > 0 ? _registerOnly : null,
             child: const Text('Apenas registrar XP'),
           ),
           if (!maximumLevel) ...[
             const SizedBox(height: 8),
             FilledButton(
-              onPressed: hp == null || availableXp < xpCost
+              onPressed: !validGain || hp == null || availableXp < xpCost
                   ? null
                   : () => _confirm(preview, hp, xpCost, formulaValue ?? 0, raw),
               child: const Text('Consumir XP e subir de nível'),
@@ -295,7 +309,9 @@ class _LevelUpScreenState extends State<LevelUpScreen> {
         classXp: withXp.classXp - xpCost,
         level: preview.toLevel,
         maxHp: withXp.maxHp + hp,
-        currentHp: withXp.currentHp + hp,
+        currentHp: withXp.resources['humanity'] == 0
+            ? withXp.currentHp
+            : withXp.currentHp + hp,
         skillPoints: withXp.skillPoints + preview.skillPoints,
         classPoints: withXp.classPoints + preview.classPoints,
         levelHistory: [history, ...withXp.levelHistory],

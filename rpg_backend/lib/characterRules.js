@@ -55,9 +55,11 @@ export function validateAndNormalizeCharacter(raw, catalog, { previous } = {}) {
 
   const attributeBonuses = collectAttributeBonuses(character, raceRules, variant, classRules, catalogById);
   for (const id of attributeIds) {
-    if (character.attributes[id] + attributeBonuses[id] > 20) {
+    if (character.attributes[id] + character.permanentAttributeBonuses[id] > 20) {
       errors.push(`${attributeLabel(id)} ultrapassa o limite absoluto de +20.`);
     }
+    // Ganhos automáticos de classe e equipamento não devem impedir a evolução.
+    attributeBonuses[id] = Math.min(attributeBonuses[id], 20 - character.attributes[id]);
   }
 
   character.levelHistory = validateLevelHistory(character.levelHistory, character.level, errors);
@@ -289,6 +291,43 @@ function validateLevelHistory(values, level, errors) {
   return result;
 }
 
+function validateClassExperience(character, previous, cost, errors) {
+  const old = previous ? migrateExperienceSystem(previous) : {};
+  const history = character.classXpHistory ?? [];
+  if (!Array.isArray(history)) {
+    errors.push('Histórico de XP de Classe inválido.');
+    return;
+  }
+  const previousHistory = old.classXpHistory || [];
+  const existing = new Map(previousHistory.map(entry => [String(entry.id), entry.amount]));
+  const seen = new Set();
+  let gained = 0;
+  for (const entry of history) {
+    const id = String(entry?.id ?? '');
+    const amount = entry?.amount;
+    if (!id.trim() || seen.has(id) || !Number.isInteger(amount)) {
+      errors.push('Registro de XP de Classe inválido ou repetido.');
+      return;
+    }
+    seen.add(id);
+    if (existing.has(id)) {
+      if (amount !== existing.get(id)) errors.push('O XP de uma sessão registrada não pode ser alterado.');
+    } else {
+      if (amount <= 0) errors.push('O ganho de XP de Classe precisa ser positivo.');
+      gained += amount;
+    }
+  }
+  // Clientes antigos enviavam apenas as 20 sessões mais recentes.
+  character.classXpHistory = [...history, ...previousHistory.filter(entry => !seen.has(String(entry.id)))];
+  const balance = Number(old.classXp || 0) + gained - cost;
+  if (Number(character.classXpTotal ?? 0) !== Number(old.classXpTotal || 0) + gained ||
+      Number(character.classXp ?? 0) !== balance || balance < 0) {
+    errors.push(cost
+      ? `Subir para o nível ${character.level} exige consumir ${cost} XP de Classe.`
+      : 'O saldo e o total de XP de Classe devem corresponder às sessões registradas.');
+  }
+}
+
 function validateProgression(character, previous, classRules, attributeBonuses, errors) {
   const oldLevel = previous ? Number(previous.level) : 0;
   if (previous && (character.level < oldLevel || character.level > oldLevel + 1)) {
@@ -298,6 +337,8 @@ function validateProgression(character, previous, classRules, attributeBonuses, 
     errors.push('Uma nova ficha deve começar no nível 1.');
   }
 
+  const cost = previous && character.level > oldLevel ? classXpRequired(oldLevel) : 0;
+  validateClassExperience(character, previous, cost, errors);
   const oldHistory = Array.isArray(previous?.levelHistory) ? previous.levelHistory : [];
   const previousMethod = String(previous?.hpProgressionMode || oldHistory.find((entry) => entry.level === 1)?.hpMethod || '')
     .replace(/^initial_/, '').replace(/^base$/, 'fixed');
@@ -357,20 +398,12 @@ function validateProgression(character, previous, classRules, attributeBonuses, 
     errors.push(`A vida adicionada no nível ${newLevel} deve ser ${expectedHp}.`);
   }
 
+  if ((record.xpSpent ?? 0) !== cost) {
+    errors.push(previous
+      ? `Subir para o nível ${newLevel} exige consumir ${cost} XP de Classe.`
+      : 'A criação no nível 1 não consome XP de Classe.');
+  }
   if (previous) {
-    const cost = classXpRequired(oldLevel);
-    const oldExperience = migrateExperienceSystem(previous);
-    const gained = Number(character.classXpTotal || 0) - Number(oldExperience.classXpTotal || 0);
-    if (record.xpSpent !== cost || gained < 0 || Number(character.classXp) !== Number(oldExperience.classXp || 0) + gained - cost) {
-      errors.push(`Subir para o nível ${newLevel} exige consumir ${cost} XP de Classe.`);
-    }
-    if (gained > 0) {
-      const previousIds = new Set((oldExperience.classXpHistory || []).map((entry) => entry.id));
-      const recordedGain = (character.classXpHistory || [])
-        .filter((entry) => !previousIds.has(entry.id))
-        .reduce((total, entry) => total + Number(entry.amount || 0), 0);
-      if (recordedGain !== gained) errors.push('O XP ganho ao subir de nível precisa constar no histórico de Classe.');
-    }
     if (Number(character.maxHp) !== Number(previous.maxHp || 0) + record.hpAdded) {
       errors.push('A vida máxima deve somar apenas a vida do novo nível.');
     }
@@ -409,8 +442,9 @@ function normalizeResources(raw, classRules, attributes, bonuses, errors, previo
     const maximum = evaluateFormula(resource.maximum, attributes, bonuses);
     result[`${resource.id}Max`] = maximum;
     const key = `${resource.id}Current`;
-    if (previous && previous[key] === result[key] && previous[`${resource.id}Max`] !== maximum && result[key] > maximum) {
-      result[key] = maximum;
+    const oldMaximum = previous?.[`${resource.id}Max`];
+    if (previous && previous[key] === result[key] && oldMaximum !== maximum && result[key] != null) {
+      result[key] = result[key] === oldMaximum ? maximum : Math.min(result[key], maximum);
     }
     result[`${resource.id}Current`] = boundedInteger(
       result[`${resource.id}Current`] ?? resource.initial ?? maximum,

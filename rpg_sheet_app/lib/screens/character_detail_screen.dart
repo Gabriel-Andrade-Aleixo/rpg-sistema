@@ -83,7 +83,6 @@ class _CharacterDetailScreenState extends State<CharacterDetailScreen> {
     final compact = next.copyWith(
       rollHistory: next.rollHistory.take(30).toList(),
       experienceHistory: next.experienceHistory.take(20).toList(),
-      classXpHistory: next.classXpHistory.take(20).toList(),
       humanityHistory: next.humanityHistory.take(20).toList(),
       corruptionHistory: next.corruptionHistory.take(20).toList(),
     );

@@ -29,6 +29,18 @@ class LevelCalculator {
     int currentLevel,
     OfficialCharacterClass characterClass,
   ) {
+    if (currentLevel >= 10) {
+      return const LevelUpPreview(
+        fromLevel: 10,
+        toLevel: 10,
+        skillPoints: 0,
+        classPoints: 0,
+        unlocks: [],
+        proficiencies: [],
+        hitDie: null,
+        baseHp: null,
+      );
+    }
     final next = currentLevel + 1;
     return LevelUpPreview(
       fromLevel: currentLevel,

@@ -918,19 +918,22 @@ function LevelUpDialog({ mode, character, catalog, parsedClass, onCancel, onConf
   const [xpBreakdown, setXpBreakdown] = useState({});
   const [entryMode, setEntryMode] = useState('criteria');
   if (!parsedClass) return null;
-  const nextLevel = character.level + 1;
+  const nextLevel = Math.min(10, character.level + 1);
   const nextCharacter = recalculateCharacter({ ...character, level: nextLevel }, catalog);
   const formula = method === 'hybrid' ? parsedClass.hpPerLevelHybridFormula : method === 'roll' ? parsedClass.hpPerLevelRollFormula : parsedClass.hpPerLevelBaseFormula;
   const formulaValue = evaluateRuleFormula(formula, nextCharacter);
   const die = method === 'hybrid' ? parsedClass.hybridDie : parsedClass.hitDie;
   const parsedRoll = Number(rawRoll);
-  const hp = method === 'fixed' ? formulaValue : rawRoll !== '' && parsedRoll >= 1 && parsedRoll <= Number(die || 0) ? Number(formulaValue || 0) + parsedRoll : null;
+  const validRoll = Number.isInteger(parsedRoll) && parsedRoll >= 1 && parsedRoll <= die;
+  const hp = method === 'fixed' ? formulaValue : validRoll && formulaValue != null ? formulaValue + parsedRoll : null;
   const xpCost = classXpRequired(character.level);
   const availableXp = Number(character.classXp || 0);
+  const remainingXp = 1000000 - Math.max(availableXp, Number(character.classXpTotal || 0));
+  const validGain = Number.isInteger(Number(xpGain)) && Number(xpGain) > 0 && Number(xpGain) <= remainingXp;
+  const gain = validGain ? Number(xpGain) : 0;
   const unlocks = parsedClass.unlocks.filter((item) => item.level === nextLevel).map((item) => item.name);
 
   function withRegisteredXp() {
-    const gain = Math.max(0, Number(xpGain) || 0);
     if (!gain) return character;
     const calculated = calculateClassSessionXp(xpBreakdown);
     const entry = { id: `class_xp_${Date.now()}`, amount: gain, note: xpNote.trim() || 'Sessão', breakdown: entryMode === 'criteria' ? calculated.breakdown : {}, createdAt: new Date().toISOString() };
@@ -938,7 +941,7 @@ function LevelUpDialog({ mode, character, catalog, parsedClass, onCancel, onConf
   }
 
   function registerOnly() {
-    if (Number(xpGain) > 0) onConfirm(withRegisteredXp());
+    if (validGain) onConfirm(withRegisteredXp());
   }
 
   function confirm() {
@@ -951,7 +954,8 @@ function LevelUpDialog({ mode, character, catalog, parsedClass, onCancel, onConf
     };
     onConfirm({
       ...character, classXp: availableXp - xpCost, level: nextLevel,
-      maxHp: character.maxHp + hp, currentHp: character.currentHp + hp,
+      maxHp: character.maxHp + hp,
+      currentHp: character.resources?.humanity === 0 ? character.currentHp : character.currentHp + hp,
       skillPoints: (character.skillPoints || 0) + (parsedClass.skillPointsPerLevel || 0),
       classPoints: (character.classPoints || 0) + (parsedClass.classPointsPerLevel || 0),
       levelHistory: [record, ...(character.levelHistory || [])],
@@ -962,19 +966,21 @@ function LevelUpDialog({ mode, character, catalog, parsedClass, onCancel, onConf
     <div className="panelHeader"><div><span className="eyebrow">XP de Classe</span><h2>{mode === 'register' ? 'Registrar XP de sessão' : `Subir para nível ${nextLevel}`}</h2></div><button className="iconButton" aria-label="Fechar" title="Fechar" onClick={onCancel}><X aria-hidden="true" /></button></div>
     {mode === 'register' ? <>
       <div className="segmented" role="group" aria-label="Forma de registrar XP"><button className={entryMode === 'criteria' ? 'active' : ''} onClick={() => { setEntryMode('criteria'); setXpGain(calculateClassSessionXp(xpBreakdown).total); }}>Por critérios</button><button className={entryMode === 'manual' ? 'active' : ''} onClick={() => { setEntryMode('manual'); setXpGain(0); }}>Total manual</button></div>
-      {entryMode === 'criteria' ? <ClassXpCalculator values={xpBreakdown} onChange={(values) => { const calculated = calculateClassSessionXp(values); setXpBreakdown(values); setXpGain(calculated.total); }} /> : <label>XP ganho<input type="number" min="0" value={xpGain} onChange={(event) => setXpGain(event.target.value)} /></label>}
+      {entryMode === 'criteria' ? <ClassXpCalculator values={xpBreakdown} onChange={(values) => { const calculated = calculateClassSessionXp(values); setXpBreakdown(values); setXpGain(calculated.total); }} /> : <label>XP ganho<input type="number" min="0" max={remainingXp} step="1" value={xpGain} onChange={(event) => setXpGain(event.target.value)} /></label>}
+      {!validGain && Number(xpGain) !== 0 && <p role="alert">Informe um valor inteiro de 1 a {remainingXp} XP.</p>}
       <label>Origem / sessão<input value={xpNote} onChange={(event) => setXpNote(event.target.value)} placeholder="Ex.: sessão de hoje" /></label>
-      <div className="xpBalance"><span>Após registrar</span><strong>{availableXp} + {Math.max(0, Number(xpGain) || 0)} = {availableXp + Math.max(0, Number(xpGain) || 0)} XP</strong></div>
-      {character.level < 10 && <p className="xpHint">{availableXp + Math.max(0, Number(xpGain) || 0) >= xpCost ? `XP suficiente para subir ao nível ${nextLevel}.` : `Faltarão ${xpCost - availableXp - Math.max(0, Number(xpGain) || 0)} XP para o próximo nível.`}</p>}
+      <div className="xpBalance"><span>Após registrar</span><strong>{availableXp} + {gain} = {availableXp + gain} XP</strong></div>
+      {character.level < 10 && <p className="xpHint">{availableXp + gain >= xpCost ? `XP suficiente para subir ao nível ${nextLevel}.` : `Faltarão ${xpCost - availableXp - gain} XP para o próximo nível.`}</p>}
     </> : <>
       <div className="xpBalance"><span>Saldo de XP de classe</span><strong>{availableXp} XP</strong></div>
       <div className="methodSummary"><span>Custo do nível {nextLevel}</span><strong>{xpCost} XP · restam {Math.max(0, availableXp - xpCost)} XP</strong></div>
       <div className="methodSummary"><span>Método de vida</span><strong>{method === 'fixed' ? 'Valor fixo' : method === 'roll' ? `Rolagem d${die}` : `Híbrido + d${die}`}</strong></div>
-      {method !== 'fixed' && <label>Resultado bruto do d{die}<input type="number" min="1" max={die} value={rawRoll} onChange={(event) => setRawRoll(event.target.value)} /></label>}
+      {method !== 'fixed' && <label>Resultado bruto do d{die}<input type="number" min="1" max={die} step="1" value={rawRoll} onChange={(event) => setRawRoll(event.target.value)} /></label>}
+      {character.resources?.humanity === 0 && <p className="xpHint">Manifestação Divina Total: apenas a vida máxima aumenta.</p>}
       <div className="summaryList"><span>Atributos do novo nível <b>aplicados antes da vida</b></span><span>Base e modificadores de vida <b>{formulaValue ?? 'indisponível'}</b></span><span>Vida adicionada <b>{hp ?? 'informe um resultado válido'}</b></span><span>Habilidades <b>{unlocks.join(', ') || 'nenhuma identificada'}</b></span></div>
     </>}
     <details className="xpHistory"><summary>Histórico de XP de Classe</summary>{!(character.classXpHistory || []).length ? <p className="muted">Nenhum XP de Classe registrado.</p> : character.classXpHistory.map((entry) => <p key={entry.id}>+{entry.amount} XP · {entry.note} · {new Date(entry.createdAt).toLocaleString('pt-BR')}</p>)}</details>
-    <div className="modalActions"><button className="ghostButton" onClick={onCancel}>Cancelar</button>{mode === 'register' ? <button className="primaryButton" disabled={Number(xpGain) <= 0} onClick={registerOnly}>Registrar {Number(xpGain) || 0} XP</button> : <button className="primaryButton" disabled={availableXp < xpCost || hp === null} onClick={confirm}>Confirmar nível {nextLevel}</button>}</div>
+    <div className="modalActions"><button className="ghostButton" onClick={onCancel}>Cancelar</button>{mode === 'register' ? <button className="primaryButton" disabled={!validGain} onClick={registerOnly}>Registrar {gain} XP</button> : <button className="primaryButton" disabled={availableXp < xpCost || hp === null} onClick={confirm}>Confirmar nível {nextLevel}</button>}</div>
   </section></div>;
 }
 

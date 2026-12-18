@@ -28,12 +28,10 @@ void main() {
     },
   );
 
-  test('XP de Classe usa a progressão da versão 0.3', () {
-    expect(experience.classXpRequired(1), 10);
-    expect(experience.classXpRequired(2), 15);
-    expect(experience.classXpRequired(5), 30);
-    expect(experience.classXpRequired(9), 55);
-    expect(experience.classXpRequired(10), 75);
+  test('XP de Classe: 285 XP até o nível 10 e 75 para Excelência', () {
+    final costs = List.generate(10, (i) => experience.classXpRequired(i + 1));
+    expect(costs, [10, 15, 20, 25, 30, 35, 45, 50, 55, 75]);
+    expect(costs.take(9).reduce((a, b) => a + b), 285);
 
     final updated = experience.registerClassXp(character(), 12, 'Sessão 1');
     expect(updated.classXp, 12);

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rpg_sheet_app/domain/calculators/attribute_calculator.dart';
 import 'package:rpg_sheet_app/domain/calculators/combat_calculator.dart';
+import 'package:rpg_sheet_app/domain/calculators/level_calculator.dart';
 import 'package:rpg_sheet_app/domain/calculators/official_formula_calculator.dart';
 import 'package:rpg_sheet_app/domain/calculators/skill_calculator.dart';
 import 'package:rpg_sheet_app/domain/services/character_recalculation_service.dart';
@@ -568,7 +569,20 @@ void main() {
     );
   });
 
-  test('progressão automática acumula os bônus corretos até o nível 10', () {
+  test('Excelência não cria nível 11 nem concede outra rolagem de vida', () {
+    const levels = LevelCalculator();
+    for (final rule in rules) {
+      final parsed = parser.parseClass(entryFor(rule));
+      expect(levels.preview(9, parsed).toLevel, 10);
+      final preview = levels.preview(10, parsed);
+      expect(preview.toLevel, 10);
+      expect(preview.hitDie, isNull);
+      expect(preview.baseHp, isNull);
+      expect(preview.unlocks, isEmpty);
+    }
+  });
+
+  test('progressão das onze classes preserva frações em cada nível', () {
     final race = CatalogEntry(
       id: 'race',
       name: 'Raça neutra',
@@ -578,35 +592,37 @@ void main() {
     );
     for (final rule in rules) {
       final classEntry = entryFor(rule);
-      final recalculated = CharacterRecalculationService().recalculate(
-        Character(
-          id: 'level-audit',
-          name: 'Auditoria',
-          playerName: 'Teste',
-          raceId: race.id,
-          classId: classEntry.id,
-          level: 10,
-        ),
-        OfficialCatalog(entries: [race, classEntry]),
+      final catalog = OfficialCatalog(entries: [race, classEntry]);
+      final service = CharacterRecalculationService();
+      var sheet = Character(
+        id: 'level-audit',
+        name: 'Auditoria',
+        playerName: 'Teste',
+        raceId: race.id,
+        classId: classEntry.id,
       );
       final expected = Map<String, dynamic>.from(
         (rule['expected'] as Map<String, dynamic>)['level10'] as Map,
       );
-      for (final item in expected.entries) {
-        final attribute = AttributeId.values.singleWhere(
-          (value) => value.name == item.key,
-        );
-        expect(
-          recalculated.modifiers
-              .where(
-                (modifier) =>
-                    modifier.targetType == 'attribute' &&
-                    modifier.targetId == attribute.name,
-              )
-              .fold<num>(0, (sum, modifier) => sum + modifier.value),
-          item.value == 10 ? 7.5 : 6,
-          reason: '${rule['name']}: ${item.key}',
-        );
+      const primary = [1, 2, 3, 4, 5, 5.5, 6, 6.5, 7, 7.5];
+      const secondary = [0, 0, 0, 1, 2, 3, 4, 5, 5.5, 6];
+      for (var i = 0; i < 10; i++) {
+        sheet = service.recalculate(sheet.copyWith(level: i + 1), catalog);
+        for (final attribute in AttributeId.values) {
+          final value = const AttributeCalculator().calculate(
+            sheet,
+            attribute,
+            sheet.modifiers,
+          );
+          final raw = switch (expected[attribute.name]) {
+            10 => primary[i],
+            7 => secondary[i],
+            _ => 0,
+          };
+          final label = '${rule['name']} Nv.${i + 1}: ${attribute.name}';
+          expect(value.rawTotal, raw, reason: label);
+          expect(value.total, raw.floor(), reason: label);
+        }
       }
     }
   });

@@ -77,6 +77,33 @@ test('acoes da ficha, rolagem e rascunho ficam acessiveis no celular', async ({ 
   await expect(page.getByRole('navigation', { name: 'Seções da ficha' })).toBeVisible();
 });
 
+test('evolução exige XP e dado inteiros e respeita a Manifestação Divina Total', async ({ page }) => {
+  const state = fixture();
+  Object.assign(state.character, {
+    hpProgressionMode: 'hybrid', maxHp: 18, currentHp: -2, resources: { humanity: 0 },
+    levelHistory: [{ level: 1, hpMethod: 'hybrid', die: 'd4', rollResult: 4, hpAdded: 18 }],
+  });
+  await prepare(page, state);
+  await page.getByRole('button', { name: 'Evolução' }).click();
+  await page.getByRole('button', { name: 'Registrar XP de sessão' }).click();
+  await page.getByRole('button', { name: 'Total manual' }).click();
+  await page.getByLabel('XP ganho').fill('10.5');
+  await expect(page.locator('.levelModal .primaryButton')).toBeDisabled();
+  await page.getByLabel('XP ganho').fill('12');
+  await page.getByRole('button', { name: 'Registrar 12 XP' }).click();
+  await page.getByRole('button', { name: 'Subir para nível 2' }).click();
+  const confirm = page.getByRole('button', { name: 'Confirmar nível 2' });
+  for (const invalid of ['0', '2.5', '5']) {
+    await page.getByLabel('Resultado bruto do d4').fill(invalid);
+    await expect(confirm).toBeDisabled();
+  }
+  await page.getByLabel('Resultado bruto do d4').fill('3');
+  await confirm.click();
+  await expect.poll(() => state.character.level).toBe(2);
+  expect(state.character).toMatchObject({ classXp: 2, classXpTotal: 12, currentHp: -2, maxHp: 25 });
+  expect(state.character.levelHistory[0]).toMatchObject({ rollResult: 3, hpAdded: 7, xpSpent: 10 });
+});
+
 test('edicao pendente sobrevive ao recarregamento e sincroniza depois', async ({ page }) => {
   const state = fixture();
   state.failWrites = true;
