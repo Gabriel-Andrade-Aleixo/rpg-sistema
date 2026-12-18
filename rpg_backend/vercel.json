@@ -5,6 +5,7 @@
   ],
   "functions": {
     "api/**/*.js": {
+      "includeFiles": "data/document-rules.json",
       "maxDuration": 30
     }
   }

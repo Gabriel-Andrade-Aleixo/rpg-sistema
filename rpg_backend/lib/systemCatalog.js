@@ -1,8 +1,8 @@
-import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { classes } from '../data/class-rules.js';
 import { normalizeText, replaceMetadataBlock } from './catalogStore.js';
 
-const document = createRequire(import.meta.url)('../data/document-rules.json');
+const document = JSON.parse(readFileSync(new URL('../data/document-rules.json', import.meta.url), 'utf8'));
 export const rulesVersion = '0.5.2-beta';
 
 export function classDescription(name, metadata) {
